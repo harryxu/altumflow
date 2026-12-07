@@ -1,6 +1,15 @@
-use gpui::{Context, FontWeight, Pixels, Window, div, prelude::*, px};
-
-use crate::popup::{Colors, activate, control};
+use gpui::{
+    Context, FontWeight, Pixels, Window,
+    base::Selectable,
+    component::{
+        ActiveTheme, Sizable,
+        alert::Alert,
+        button::{Button, ButtonGroup},
+    },
+    div,
+    prelude::*,
+    px,
+};
 
 use super::preferences::PreferenceFile;
 
@@ -48,7 +57,7 @@ impl GeneralSettings {
 
 impl Render for GeneralSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let color = Colors::for_appearance(cx.window_appearance());
+        let muted = cx.theme().muted_foreground;
         let size = self.font_size;
         div()
             .flex()
@@ -61,33 +70,25 @@ impl Render for GeneralSettings {
                     .flex_col()
                     .gap(px(8.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Font size"))
-                    .child(div().text_color(color.muted).child("Applies to source and translated text."))
+                    .child(div().text_color(muted).child("Applies to source and translated text."))
                     .child(
-                        div().flex().gap(px(4.)).flex_wrap().children(FONT_SIZES.map(|(option, label)| {
-                            activate(
-                                control(("font-size", usize::from(option)), label, color)
-                                    .min_w(px(52.))
-                                    .h(px(32.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .tab_index(0)
-                                    .aria_label(format!("Font size {label}"))
-                                    .aria_toggled(if size == option {
-                                            gpui::accesskit::Toggled::True
-                                        } else {
-                                            gpui::accesskit::Toggled::False
-                                        })
-                                    .bg(color.panel)
-                                    .when(size == option, |style| {
-                                        style.bg(color.selection).text_color(color.text).font_weight(FontWeight::SEMIBOLD)
-                                    }),
-                                cx.listener(move |settings, _: &(), _, cx| settings.select_font_size(option, cx)),
-                            )
-                        })),
+                        ButtonGroup::new("font-sizes")
+                            .small()
+                            .children(FONT_SIZES.map(|(option, label)| {
+                                Button::new(("font-size", usize::from(option)))
+                                    .label(label)
+                                    .accessibility_label(format!("Font size {label}"))
+                                    .selected(size == option)
+                            }))
+                            .on_click(cx.listener(|settings, indices: &Vec<usize>, _, cx| {
+                                if let Some(&index) = indices.first() {
+                                    settings.select_font_size(FONT_SIZES[index].0, cx);
+                                }
+                            })),
                     )
                     .when(self.save_failed, |panel| {
-                        panel.child(div().text_color(color.muted).child(
+                        panel.child(Alert::warning(
+                            "font-size-save",
                             "The font size is active for this session. Could not save it for next time.",
                         ))
                     }),

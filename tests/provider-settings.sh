@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run on a 1280x720 or larger output in a disposable Sway session.
-# Requires a mouse or virtual pointer, wtype, jq, ripgrep, grim, tesseract, and wl-paste.
+# Requires a mouse or virtual pointer, wtype, jq, ripgrep, grim, tesseract, and wl-clipboard.
 set -euo pipefail
 
 app="$(realpath "${1:-target/release/altumflow}")"
@@ -26,6 +26,10 @@ case "${*: -1}" in
         ;;
     *)
         printf 'cloud\n' >>"$ALTUMFLOW_TEST_DIR/requests"
+        if [[ "$request" == *language\ fixture* ]]; then
+            sed -n 's/^data-binary = //p' <<<"$request" |
+                jq -r 'fromjson | .target' >"$ALTUMFLOW_TEST_DIR/target-language"
+        fi
         if [[ "$request" == *updated* ]]; then
             printf '%s' '{"data":{"translations":[{"translatedText":"Updated cloud result"}]}}200'
         else
@@ -60,7 +64,7 @@ window() {
 }
 await_window() {
     local result
-    for ((i=0; i<100; i++)); do
+    for ((i=0; i<180; i++)); do
         result="$(window "$1")"
         if [[ -n "$result" ]]; then printf '%s\n' "$result"; return; fi
         sleep .05
@@ -87,6 +91,55 @@ capture_window() {
 screen_text() {
     capture_window "$1" | tesseract stdin stdout --psm 11 2>/dev/null
 }
+# Find controls by their visible labels so changes to component spacing do not
+# obscure failures in the provider workflow.
+label_position() {
+    capture_window "$1" | tesseract stdin stdout --psm 11 tsv 2>/dev/null |
+        awk -F '\t' -v label="$2" -v max_x="${3:-0}" '
+            BEGIN {
+                count = split(tolower(label), target, " ")
+                compact = tolower(label)
+                gsub(/ /, "", compact)
+            }
+            $1 == 5 && $12 != "" && (!max_x || $7 < max_x) {
+                key = $2 ":" $3 ":" $4 ":" $5
+                if (key != previous) {
+                    previous = key
+                    words = 0
+                }
+                text[++words] = tolower($12)
+                left[words] = $7
+                first = words - count + 1
+                if (found) next
+                if (text[words] == compact) {
+                    first = words
+                } else {
+                    if (first < 1) next
+                    for (i = 1; i <= count; i++) {
+                        if (text[first + i - 1] != target[i]) next
+                    }
+                }
+                print int((left[first] + $7 + $9) / 2), int($8 + $10 / 2)
+                found = 1
+            }
+            END { if (!found) exit 1 }
+        '
+}
+click_label() {
+    local position x y
+    position="$(label_position "$@")" || { echo "Label not found: $2" >&2; return 1; }
+    read -r x y <<<"$position"
+    click_window "$1" "$x" "$y"
+    sleep .15
+}
+click_switch() {
+    local position x y
+    position="$(label_position "$1" "$2")" || { echo "Switch not found: $2" >&2; return 1; }
+    read -r x y <<<"$position"
+    click_window "$1" "$(( $(jq .rect.width <<<"$1") - 47 ))" "$y"
+    sleep .15
+}
+
 text_heights() {
     capture_window "$1" | tesseract stdin stdout --psm 11 tsv 2>/dev/null | awk -F '\t' '
         tolower($12) ~ /^s?ource$/ { source_height = $10 }
@@ -122,7 +175,7 @@ test "$(jq .id <<<"$settings")" != "$(jq .id <<<"$popup")"
 test -n "$(window "$popup_id")"
 sleep .25
 screen_text "$settings" | rg -qi 'Font size'
-click_window "$settings" 65 102
+click_label "$settings" "Google Translate" 150
 sleep .2
 # Keep the two independently focused windows from occluding each other's controls.
 swaymsg "[con_id=$(jq .id <<<"$settings")] resize set width 640 px height 680 px" >/dev/null
@@ -131,15 +184,14 @@ swaymsg "[con_id=$(jq .id <<<"$popup")] move position 720 px 100 px" >/dev/null
 sleep .2
 settings="$(await_window "$popup_id.Settings")"
 popup="$(await_window "$popup_id")"
-click_window "$settings" 262 584
+click_label "$settings" "Open Google Cloud Credentials"
 for ((i=0; i<100; i++)); do
     [[ -s "$fixture/opened-url" ]] && break
     sleep .05
 done
 rg -qx 'https://console.cloud.google.com/apis/credentials' "$fixture/opened-url"
-click_window "$settings" 250 278
-wtype fixture-key
-click_window "$settings" 220 349
+click_label "$settings" "Enter Google Cloud API key"
+wtype -s 150 fixture-key -s 200 -k Return
 for ((i=0; i<20; i++)); do
     rendered="$(screen_text "$settings")"
     if rg -qi 'Keyring unavailable' <<<"$rendered"; then break; fi
@@ -155,7 +207,8 @@ swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 sleep .15
 read -r x y < <(jq -r '.rect | "\(.x + 50) \(.y + 60)"' <<<"$popup")
 click "$x" "$y"
-wtype 'source text'
+printf '%s' 'source text' | wl-copy
+wtype -s 150 -M ctrl -k v -m ctrl
 sleep .2
 if screen_text "$popup" | rg -qi 'Press Enter'; then
     echo "The empty result card showed a submission prompt" >&2
@@ -199,13 +252,13 @@ if ! [[ "$selection" =~ ^Confirmed[[:space:]]*$ ]]; then
 fi
 
 # Reopening the provider card restores its result without sending the same text again.
-click_window "$popup" 140 252
+click_label "$popup" "Google Translate"
 sleep .15
 if screen_text "$popup" | rg -qi 'Confirmed cloud result'; then
     echo "The provider result stayed visible after collapsing" >&2
     exit 1
 fi
-click_window "$popup" 140 252
+click_label "$popup" "Google Translate"
 sleep .25
 screen_text "$popup" | rg -qi 'Confirmed cloud result'
 if [[ "$(cat "$fixture/requests")" != cloud ]]; then
@@ -216,8 +269,8 @@ fi
 before="$(text_heights "$popup")"
 read -r source_before result_before <<<"$before"
 swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
-click_window "$settings" 66 63
-click_window "$settings" 370 185
+click_label "$settings" "General" 150
+click_label "$settings" "28 px"
 sleep .15
 jq -e '.font_size == 28' "$fixture/config/altumflow/appearance.json" >/dev/null
 swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
@@ -235,8 +288,8 @@ test "$(wc -l <"$fixture/requests")" -eq 1
 
 # Disabling a configured provider hides its result and blocks subsequent submissions.
 swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
-click_window "$settings" 65 102
-click_window "$settings" 596 122
+click_label "$settings" "Google Translate" 150
+click_switch "$settings" "Enable Google Translate"
 swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 click_window "$popup" 50 60
 wtype -k Return
@@ -250,8 +303,8 @@ test "$(cat "$fixture/requests")" = cloud
 
 # The free mode needs no key, and changing the mode of a disabled provider sends no requests.
 swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
-click_window "$settings" 235 198
-click_window "$settings" 234 276
+click_label "$settings" "Google Cloud Translation API"
+wtype -s 150 -k Down -k Return
 sleep .2
 rendered="$(screen_text "$settings")"
 rg -qi 'Free Google Translate' <<<"$rendered"
@@ -262,7 +315,7 @@ fi
 jq -e '.enabled == false and .mode == "free"' "$fixture/config/altumflow/google.json" >/dev/null
 test "$(cat "$fixture/requests")" = cloud
 
-click_window "$settings" 596 122
+click_switch "$settings" "Enable Google Translate"
 swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 for ((i=0; i<20; i++)); do
     rendered="$(screen_text "$popup")"
@@ -274,8 +327,8 @@ test "$(cat "$fixture/requests")" = $'cloud\nfree'
 
 # Switching back to Cloud reuses the key saved earlier in the session.
 swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
-click_window "$settings" 235 198
-click_window "$settings" 234 241
+click_label "$settings" "Free Google Translate API"
+wtype -s 150 -k Up -k Return
 swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 for ((i=0; i<20; i++)); do
     rendered="$(screen_text "$popup")"
@@ -287,7 +340,7 @@ test "$(cat "$fixture/requests")" = $'cloud\nfree\ncloud'
 
 # Edits and panel visibility changes keep the displayed translation until Enter submits the draft.
 click_window "$popup" 110 60
-wtype ' updated'
+wtype -s 150 ' updated'
 sleep .2
 rendered="$(screen_text "$popup")"
 if ! rg -qi 'Confirmed cloud result' <<<"$rendered"; then
@@ -298,8 +351,8 @@ if rg -qi 'Press Enter' <<<"$rendered"; then
     echo "The result card showed a submission prompt" >&2
     exit 1
 fi
-click_window "$popup" 140 252
-click_window "$popup" 140 252
+click_label "$popup" "Google Translate"
+click_label "$popup" "Google Translate"
 sleep .2
 screen_text "$popup" | rg -qi 'Confirmed cloud result'
 test "$(cat "$fixture/requests")" = $'cloud\nfree\ncloud'
@@ -316,10 +369,10 @@ test "$(cat "$fixture/requests")" = $'cloud\nfree\ncloud\ncloud'
 
 # Bing can be enabled in Settings and translate the submitted text without credentials.
 swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
-click_window "$settings" 65 141
+click_label "$settings" "Bing Translator" 150
 sleep .2
 screen_text "$settings" | rg -qi 'Enable Bing Translator'
-click_window "$settings" 596 122
+click_switch "$settings" "Enable Bing Translator"
 jq -e '.enabled == true' "$fixture/config/altumflow/bing.json" >/dev/null
 swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 swaymsg "[con_id=$(jq .id <<<"$popup")] resize set width 520 px height 560 px" >/dev/null
@@ -341,3 +394,38 @@ test -n "$(window "$popup_id.Settings")"
 read -r x y < <(jq -r '.rect | "\(.x + .width - 27) \(.y + 18)"' <<<"$settings")
 click "$x" "$y"
 await_closed "$popup_id.Settings"
+
+# Closing the last window leaves the resident process ready to reopen the popup.
+kill -0 "$pid"
+"${run[@]}" translate
+reopened="$(await_window "$popup_id")"
+if ! jq -e '.rect.width == 520 and .rect.height == 560' <<<"$reopened" >/dev/null; then
+    jq -c '.rect' <<<"$reopened" >&2
+    echo "Reopen did not restore the popup size" >&2
+    exit 1
+fi
+
+# Escape dismisses the open language menu before dismissing the window.
+sleep .2
+click_label "$reopened" "Chinese"
+screen_text "$reopened" | rg -qi 'Japanese'
+wtype -s 150 -k Escape
+sleep .2
+test -n "$(window "$popup_id")"
+if screen_text "$reopened" | rg -qi 'Japanese'; then
+    echo "The target language menu stayed open after Escape" >&2
+    exit 1
+fi
+click_label "$reopened" "Chinese"
+click_label "$reopened" "Japanese"
+click_window "$reopened" 55 70
+wtype -s 150 'language fixture' -s 200 -k Return
+for ((i=0; i<30; i++)); do
+    [[ -s "$fixture/target-language" ]] && break
+    sleep .1
+done
+if ! rg -qx ja "$fixture/target-language"; then
+    echo "The translation request did not use Japanese as its target" >&2
+    exit 1
+fi
+echo "Provider settings and popup reopening passed on Sway"

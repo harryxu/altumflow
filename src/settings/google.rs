@@ -1,17 +1,29 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, CursorStyle, Entity, EventEmitter, FocusHandle, FontWeight, KeyBinding, Window,
-    actions, div, prelude::*, px,
+    Context, Entity, EventEmitter, FontWeight, Window,
+    base::Disableable,
+    component::{
+        ActiveTheme, IndexPath, Sizable,
+        alert::Alert,
+        button::{Button, ButtonVariants},
+        input::{Input, InputEvent, InputState},
+        select::{Select, SelectEvent, SelectState},
+        separator::Separator,
+        switch::Switch,
+    },
+    div,
+    prelude::*,
+    px,
 };
 
 use crate::{
-    popup::{Colors, Icon, activate, control, icon},
-    source_input::SourceInput,
+    desktop::MAX_SOURCE_BYTES,
     translation::{
         Provider, TranslationBackend,
         google::{FreeGoogleBackend, GoogleBackend},
     },
+    ui::SelectOption,
 };
 
 use super::preferences::PreferenceFile;
@@ -225,20 +237,12 @@ impl GoogleSettings {
     }
 }
 
-actions!(google_settings, [SaveGoogleKey, CloseModeMenu]);
-
-pub(super) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("enter", SaveGoogleKey, Some("SecretInput")),
-        KeyBinding::new("escape", CloseModeMenu, Some("GoogleModeMenu")),
-    ]);
-}
+type ModeSelect = SelectState<Vec<SelectOption<Mode>>>;
 
 pub(super) struct GooglePanel {
     credentials: Entity<GoogleSettings>,
-    key_input: Entity<SourceInput>,
-    mode_menu_open: bool,
-    mode_focus: FocusHandle,
+    key_input: Entity<InputState>,
+    mode: Entity<ModeSelect>,
 }
 
 impl GooglePanel {
@@ -247,27 +251,50 @@ impl GooglePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let color = Colors::for_appearance(window.appearance());
         let key_input = cx.new(|cx| {
-            let mut input =
-                SourceInput::secret("Google Cloud API key", "Enter Google Cloud API key", cx);
-            input.set_colors(color.muted, color.accent, color.selection);
-            input
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("Enter Google Cloud API key")
+                .validate(|key, _| key.len() <= MAX_SOURCE_BYTES)
         });
-        cx.observe_window_appearance(window, |view: &mut GooglePanel, window, cx| {
-            let color = Colors::for_appearance(window.appearance());
-            view.key_input.update(cx, |input, cx| {
-                input.set_colors(color.muted, color.accent, color.selection);
-                cx.notify();
-            });
+        cx.subscribe_in(
+            &key_input,
+            window,
+            |view: &mut Self, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                    view.save(window, cx);
+                }
+            },
+        )
+        .detach();
+
+        let selected = credentials.read(cx).mode;
+        let mode = cx.new(|cx| {
+            SelectState::new(
+                Mode::ALL
+                    .map(|mode| SelectOption {
+                        label: mode.label(),
+                        value: mode,
+                    })
+                    .to_vec(),
+                Some(IndexPath::new(selected as usize)),
+                window,
+                cx,
+            )
+        });
+        cx.subscribe(&mode, |view: &mut Self, _, event, cx| {
+            if let SelectEvent::Confirm(Some(mode)) = event {
+                view.credentials.update(cx, |settings, cx| {
+                    settings.set_preferences(settings.enabled, *mode, cx);
+                });
+            }
         })
         .detach();
         cx.observe(&credentials, |_, _, cx| cx.notify()).detach();
         Self {
             credentials,
             key_input,
-            mode_menu_open: false,
-            mode_focus: cx.focus_handle().tab_stop(true),
+            mode,
         }
     }
 
@@ -276,19 +303,20 @@ impl GooglePanel {
         if input.is_composing() || self.credentials.read(cx).busy {
             return;
         }
-        let key = input.text.trim().to_owned();
+        let key = input.value().trim().to_owned();
         if self
             .credentials
             .update(cx, |settings, cx| settings.save(key, cx))
         {
             self.key_input
-                .update(cx, |input, cx| input.reset(String::new(), window, cx));
+                .update(cx, |input, cx| input.set_value("", window, cx));
         }
     }
 }
 
 impl GooglePanel {
-    fn cloud_settings(&self, color: Colors, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn cloud_settings(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let muted = cx.theme().muted_foreground;
         let settings = self.credentials.read(cx);
         let configured = settings.google.is_some();
         let busy = settings.busy;
@@ -305,150 +333,93 @@ impl GooglePanel {
             .id("google-cloud-settings")
             .flex()
             .flex_col()
-            .gap(px(20.))
+            .gap(px(16.))
             .child(
-                div().flex().flex_col().gap(px(8.))
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Google Cloud API key"))
                     .child(
-                        div()
-                            .bg(color.panel)
-                            .rounded(px(6.))
-                            .px(px(8.))
-                            .py(px(4.))
-                            .child(self.key_input.clone()),
+                        Input::new(&self.key_input)
+                            .aria_label("Google Cloud API key")
+                            .on_paste({
+                                let input = self.key_input.clone();
+                                move |clipboard, window, cx| {
+                                    let Some(text) = clipboard.text() else { return false };
+                                    let key = text.replace(['\r', '\n'], "");
+                                    input.update(cx, |input, cx| {
+                                        let available = MAX_SOURCE_BYTES
+                                            .saturating_sub(input.value().len() - input.selected_range().len());
+                                        let end = key.floor_char_boundary(key.len().min(available));
+                                        input.replace(&key[..end], window, cx);
+                                    });
+                                    true
+                                }
+                            }),
                     )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(color.muted)
-                            .child(status),
-                    )
+                    .child(div().text_size(px(13.)).text_color(muted).child(status))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(activate(
-                                control("save-key", "Save API key", color)
-                                    .bg(color.panel)
-                                    .tab_index(0)
-                                    .tab_stop(!busy),
-                                cx.listener(|settings, _: &(), window, cx| {
-                                    settings.save(window, cx)
-                                }),
-                            ))
+                            .child(
+                                Button::new("save-key")
+                                    .label("Save API key")
+                                    .primary()
+                                    .small()
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|view, _, window, cx| view.save(window, cx))),
+                            )
                             .when(configured, |row| {
-                                row.child(activate(
-                                    control("remove-key", "Remove API key", color)
-                                        .tab_index(0)
-                                        .tab_stop(!busy),
-                                    cx.listener(|view, _: &(), _, cx| {
-                                        view.credentials.update(cx, GoogleSettings::remove)
-                                    }),
-                                ))
+                                row.child(
+                                    Button::new("remove-key")
+                                        .label("Remove API key")
+                                        .small()
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.credentials.update(cx, GoogleSettings::remove)
+                                        })),
+                                )
                             }),
                     ),
             )
+            .child(Separator::horizontal())
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .border_t_1()
-                    .border_color(color.separator)
-                    .pt(px(16.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Set up Google Cloud"))
                     .child(
-                        div().text_color(color.muted).child(
+                        div().text_color(muted).child(
                             "1. Select or create a Google Cloud project, enable billing, then enable Cloud Translation.",
                         ),
                     )
-                    .child(browser_link("enable-translation", "Open Cloud Translation API", API_LIBRARY, color))
+                    .child(setup_link("enable-translation", "Open Cloud Translation API", API_LIBRARY))
                     .child(
-                        div().text_color(color.muted).child(
+                        div().text_color(muted).child(
                             "2. In Credentials, choose Create credentials, then API key. Restrict the key to Cloud Translation API.",
                         ),
                     )
-                    .child(browser_link("create-key", "Open Google Cloud Credentials", CREDENTIALS, color))
-                    .child(div().text_color(color.muted).child("3. Paste the API key above and save it."))
+                    .child(setup_link("create-key", "Open Google Cloud Credentials", CREDENTIALS))
+                    .child(div().text_color(muted).child("3. Paste the API key above and save it.")),
             )
     }
 }
 
-fn browser_link(
-    id: &'static str,
-    label: &'static str,
-    url: &'static str,
-    color: Colors,
-) -> impl IntoElement {
-    activate(
-        control(id, label, color)
-            .self_start()
-            .role(gpui::accesskit::Role::Link)
-            .tab_index(0)
-            .cursor(CursorStyle::PointingHand)
-            .text_color(color.accent)
-            .underline(),
-        move |_, _, cx| cx.open_url(url),
-    )
-}
-
 impl Render for GooglePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let color = Colors::for_appearance(cx.window_appearance());
+        let muted = cx.theme().muted_foreground;
         let settings = self.credentials.read(cx);
         let enabled = settings.enabled;
         let mode = settings.mode;
-        let open = self.mode_menu_open;
-        let toggle = activate(
-            super::provider_switch("google-enabled", "Enable Google Translate", enabled, color),
-            cx.listener(move |view, _: &(), _, cx| {
-                view.credentials.update(cx, |settings, cx| {
-                    settings.set_preferences(!settings.enabled, settings.mode, cx);
-                });
-            }),
-        );
-        let mode_options = div()
-            .id("google-mode-options")
-            .role(gpui::accesskit::Role::ListBox)
-            .aria_label("Google Translate API modes")
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .p(px(4.))
-            .bg(color.panel)
-            .rounded(px(6.))
-            .children(Mode::ALL.map(|option| {
-                activate(
-                    control(
-                        ("google-mode-option", option as usize),
-                        option.label(),
-                        color,
-                    )
-                    .role(gpui::accesskit::Role::ListBoxOption)
-                    .aria_selected(option == mode)
-                    .tab_index(0)
-                    .py(px(6.))
-                    .when(option == mode, |row| row.bg(color.selection)),
-                    cx.listener(move |view, _: &(), window, cx| {
-                        view.credentials.update(cx, |settings, cx| {
-                            settings.set_preferences(settings.enabled, option, cx);
-                        });
-                        view.close_mode_menu(window, cx);
-                    }),
-                )
-            }));
-
         div()
             .id("google-settings")
             .flex()
             .flex_col()
             .gap(px(16.))
-            .on_action(cx.listener(|view, _: &SaveGoogleKey, window, cx| view.save(window, cx)))
-            .on_action(cx.listener(|view, _: &CloseModeMenu, window, cx| {
-                cx.stop_propagation();
-                view.close_mode_menu(window, cx);
-            }))
             .child(super::heading(Provider::Google.name()))
             .child(
                 div()
@@ -461,48 +432,41 @@ impl Render for GooglePanel {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Enable Google Translate"),
                     )
-                    .child(toggle),
+                    .child(
+                        Switch::new("google-enabled")
+                            .checked(enabled)
+                            .accessibility_label("Enable Google Translate")
+                            .on_change(cx.listener(|view, enabled: &bool, _, cx| {
+                                view.credentials.update(cx, |settings, cx| {
+                                    settings.set_preferences(*enabled, settings.mode, cx);
+                                });
+                            })),
+                    ),
             )
             .child(
                 div()
-                    .id("google-mode-field")
-                    .when(open, |field| field.key_context("GoogleModeMenu"))
                     .flex()
                     .flex_col()
                     .gap(px(6.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("API mode"))
-                    .child(activate(
-                        control("google-mode", mode.label(), color)
-                            .track_focus(&self.mode_focus)
-                            .aria_label(format!("API mode, {}", mode.label()))
-                            .aria_expanded(open)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.))
-                            .h(px(34.))
-                            .bg(color.panel)
-                            .child(icon(Icon::Chevron, color.muted)),
-                        cx.listener(|view, _: &(), _, cx| {
-                            view.mode_menu_open = !view.mode_menu_open;
-                            cx.notify();
-                        }),
-                    ))
-                    .when(open, |field| field.child(mode_options)),
+                    .child(
+                        Select::new(&self.mode)
+                            .id("google-mode")
+                            .accessibility_label("API mode"),
+                    ),
             )
             .when(settings.preferences_save_failed, |panel| {
-                panel.child(
-                    div().text_color(color.muted).child(
-                        "The changes apply to this session. Could not save them for next time.",
-                    ),
-                )
+                panel.child(Alert::warning(
+                    "google-save",
+                    "The changes apply to this session. Could not save them for next time.",
+                ))
             })
             .when(mode == Mode::Cloud, |panel| {
-                panel.child(self.cloud_settings(color, cx))
+                panel.child(self.cloud_settings(cx))
             })
             .when(mode == Mode::Free, |panel| {
                 panel.child(
-                    div().text_color(color.muted).child(
+                    div().text_color(muted).child(
                         "Uses an unofficial Google Translate endpoint. No API key is required.",
                     ),
                 )
@@ -510,10 +474,12 @@ impl Render for GooglePanel {
     }
 }
 
-impl GooglePanel {
-    fn close_mode_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.mode_menu_open = false;
-        self.mode_focus.focus(window, cx);
-        cx.notify();
-    }
+fn setup_link(id: &'static str, label: &'static str, url: &'static str) -> Button {
+    Button::new(id)
+        .role(gpui::accesskit::Role::Link)
+        .label(label)
+        .link()
+        .small()
+        .self_start()
+        .on_click(move |_, _, cx| cx.open_url(url))
 }

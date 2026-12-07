@@ -4,7 +4,7 @@ Altumflow is a native Wayland tool for translating text selected in another appl
 
 ## Run Altumflow
 
-Build with a current Rust toolchain on Linux. The Wayland build needs a Vulkan driver, Wayland, libxkbcommon, and Fontconfig.
+Build with a current Rust toolchain on Linux. Altumflow uses [GPUI Kit](https://gpui-kit.com/) with its Wayland backend. The build needs a Vulkan driver, Wayland, libxkbcommon, and Fontconfig.
 
 ```sh
 cargo build --release --locked

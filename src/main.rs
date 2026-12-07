@@ -1,14 +1,16 @@
+extern crate gpui_kit as gpui;
+
 mod desktop;
 mod popup;
 mod settings;
-mod source_input;
 mod translation;
+mod ui;
 
 use std::{cell::Cell, env, rc::Rc, time::Instant};
 
 use anyhow::{Context as _, Result, bail};
 use desktop::{Command, Instance};
-use gpui::{AppContext as _, QuitMode, SharedString, WindowHandle, px, size};
+use gpui::{AnyWindowHandle, AppContext as _, QuitMode, SharedString, WeakEntity, px, size};
 use popup::{Popup, PopupPreferences};
 use settings::AppSettings;
 
@@ -20,9 +22,7 @@ fn main() -> Result<()> {
         Some("translate") => Some(Command::Activate),
         Some("quit") => Some(Command::Quit),
         Some("--help" | "-h") => {
-            println!(
-                "Altumflow\n\nUsage: altumflow [serve | translate | quit]"
-            );
+            println!("Altumflow\n\nUsage: altumflow [serve | translate | quit]");
             return Ok(());
         }
         Some(argument) => bail!("Unknown argument {argument}. Run altumflow --help."),
@@ -44,12 +44,14 @@ fn main() -> Result<()> {
         desktop::register_shortcut(sender);
     }
 
-    gpui_platform::application()
+    gpui::application()
+        .with_assets(gpui::assets::Assets)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
             if env::var_os("ALTUMFLOW_TRACE").is_some() {
                 eprintln!("compositor={}", cx.compositor_name());
             }
+            gpui::init(cx);
             Popup::bind_keys(cx);
             settings::bind_keys(cx);
             let settings = cx.new(AppSettings::load);
@@ -60,7 +62,7 @@ fn main() -> Result<()> {
                 let _instance = instance;
                 let dimensions = Rc::new(Cell::new(size(px(520.), px(508.))));
                 let preferences = Rc::new(Cell::new(PopupPreferences::default()));
-                let mut popup: Option<WindowHandle<Popup>> = None;
+                let mut popup: Option<(AnyWindowHandle, WeakEntity<Popup>)> = None;
                 while let Ok(command) = receiver.recv().await {
                     let started = Instant::now();
                     if env::var_os("ALTUMFLOW_TRACE").is_some() {
@@ -78,7 +80,8 @@ fn main() -> Result<()> {
                         }
                     };
 
-                    if let Some(handle) = popup
+                    if let Some((handle, view)) = &popup
+                        && let Some(view) = view.upgrade()
                         && let Ok(active) =
                             handle.update(cx, |_, window, _| window.is_window_active())
                     {
@@ -89,8 +92,10 @@ fn main() -> Result<()> {
                                 .await;
                         if focused
                             && handle
-                                .update(cx, |popup, window, cx| {
-                                    popup.replace(source.clone(), started, window, cx)
+                                .update(cx, |_, window, cx| {
+                                    view.update(cx, |popup, cx| {
+                                        popup.replace(source.clone(), started, window, cx)
+                                    });
                                 })
                                 .is_ok()
                         {
@@ -121,7 +126,7 @@ fn main() -> Result<()> {
                         })
                         .await
                     {
-                        Ok(window) => popup = Some(window),
+                        Ok((window, view)) => popup = Some((window, view.downgrade())),
                         Err(error) => eprintln!("Could not open the translation popup. {error}"),
                     }
                 }

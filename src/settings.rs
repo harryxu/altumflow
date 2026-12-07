@@ -6,14 +6,23 @@ mod preferences;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle, FontWeight, KeyBinding,
-    MouseButton, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, actions,
-    div, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight,
+    KeyBinding, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
+    base::Selectable,
+    component::{
+        ActiveTheme, IconName, Sizable, TitleBar,
+        button::{Button, ButtonVariants},
+        label::Label,
+        scroll::ScrollableElement,
+    },
+    div,
+    prelude::*,
+    px, size,
 };
 
 use crate::{
-    popup::{Colors, Icon, activate, control, icon_button},
     translation::{Provider, TranslationBackend},
+    ui::{follow_system_appearance, window_title},
 };
 use bing::BingSettings;
 use general::GeneralSettings;
@@ -29,13 +38,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", NextControl, Some("Settings")),
         KeyBinding::new("shift-tab", PreviousControl, Some("Settings")),
     ]);
-    google::bind_keys(cx);
 }
 
 #[derive(Default)]
 struct WindowState {
     opening: Cell<bool>,
-    handle: Cell<Option<WindowHandle<SettingsWindow>>>,
+    handle: Cell<Option<AnyWindowHandle>>,
 }
 
 pub struct ProviderChanged(pub Provider);
@@ -111,7 +119,7 @@ impl AppSettings {
         state.opening.set(true);
         let bounds = Bounds::centered(None, size(px(640.), px(540.)), cx);
         let window_state = state.clone();
-        let open = cx.open_window(
+        let open = gpui::open_window(
             WindowOptions {
                 app_id: Some(SETTINGS_ID.to_owned()),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -119,16 +127,18 @@ impl AppSettings {
                 window_decorations: Some(WindowDecorations::Client),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some("Altumflow Settings".into()),
-                    ..Default::default()
+                    ..TitleBar::title_bar_options()
                 }),
-                ..Default::default()
+                ..TitleBar::window_options()
             },
+            cx,
             move |window, cx| {
                 let settings = settings.read(cx);
                 let general = settings.general.clone();
                 let credentials = settings.google.clone();
                 let bing = settings.bing.clone();
                 cx.new(|cx| {
+                    follow_system_appearance(window, cx);
                     let google = cx.new(|cx| GooglePanel::new(credentials, window, cx));
                     let focus = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
                     focus[Section::General as usize].focus(window, cx);
@@ -144,7 +154,7 @@ impl AppSettings {
             },
         );
         cx.spawn(async move |_| {
-            if let Ok(handle) = open.await {
+            if let Ok((handle, _)) = open.await {
                 state.handle.set(Some(handle));
             } else {
                 eprintln!("Could not open Altumflow Settings.");
@@ -199,7 +209,7 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let color = Colors::for_appearance(cx.window_appearance());
+        let theme = cx.theme();
         let sidebar = div()
             .id("settings-categories")
             .w(px(152.))
@@ -208,10 +218,10 @@ impl Render for SettingsWindow {
             .flex_col()
             .gap(px(4.))
             .p(px(10.))
-            .bg(color.panel)
+            .bg(theme.sidebar)
             .border_r_1()
-            .border_color(color.separator)
-            .role(gpui::accesskit::Role::ListBox)
+            .border_color(theme.border)
+            .role(gpui::accesskit::Role::Navigation)
             .aria_label("Settings categories")
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                 let count = Section::ALL.len();
@@ -226,40 +236,29 @@ impl Render for SettingsWindow {
             }))
             .children(Section::ALL.map(|section| {
                 let selected = self.selected == section;
-                let focus = self.focus[section as usize].clone();
-                activate(
-                    control(
-                        ("settings-section", section as usize),
-                        section.name(),
-                        color,
-                    )
-                    .track_focus(&focus)
-                    .role(gpui::accesskit::Role::ListBoxOption)
-                    .aria_selected(selected)
-                    .h(px(34.))
-                    .flex()
-                    .items_center()
-                    .when(selected, |row| {
-                        row.bg(color.selection)
-                            .text_color(color.text)
-                            .font_weight(FontWeight::SEMIBOLD)
-                    }),
-                    cx.listener(move |view, _: &(), window, cx| {
+                Button::new(("settings-section", section as usize))
+                    .accessibility_label(section.name())
+                    .child(div().w_full().text_left().child(section.name()))
+                    .ghost()
+                    .small()
+                    .selected(selected)
+                    .toggled(selected)
+                    .track_focus(&self.focus[section as usize])
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         view.select(section, window, cx);
-                    }),
-                )
+                    }))
             }));
         let content = div()
             .id(("settings-page", self.selected as usize))
             .flex_1()
             .min_w(px(0.))
-            .overflow_y_scroll()
             .p(px(24.))
             .child(match self.selected {
                 Section::General => self.general.clone().into_any_element(),
                 Section::Google => self.google.clone().into_any_element(),
                 Section::Bing => self.bing.clone().into_any_element(),
-            });
+            })
+            .overflow_y_scrollbar();
 
         div()
             .id("settings")
@@ -269,42 +268,24 @@ impl Render for SettingsWindow {
             .flex_col()
             .text_size(px(14.))
             .line_height(px(21.))
-            .bg(color.base)
-            .border_1()
-            .border_color(color.separator)
-            .text_color(color.text)
             .on_action(|_: &CloseSettings, window, _| window.remove_window())
             .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
             .child(
-                div()
+                TitleBar::new()
+                    .window_controls(false)
                     .h(px(36.))
-                    .flex_none()
-                    .px(px(13.))
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(color.separator)
+                    .pr(px(13.))
+                    .child(window_title("Settings"))
                     .child(
-                        div()
-                            .h_full()
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.start_window_move()
-                            })
-                            .child("Settings"),
-                    )
-                    .child(icon_button(
-                        "close-settings",
-                        "Close settings",
-                        Icon::Close,
-                        color,
-                        |_, window, _| window.remove_window(),
-                    )),
+                        Button::new("close-settings")
+                            .icon(IconName::Close)
+                            .ghost()
+                            .small()
+                            .accessibility_label("Close settings")
+                            .tooltip("Close settings")
+                            .on_click(|_, window, _| window.remove_window()),
+                    ),
             )
             .child(
                 div()
@@ -318,47 +299,8 @@ impl Render for SettingsWindow {
 }
 
 fn heading(label: &'static str) -> impl IntoElement {
-    div()
+    Label::new(label)
         .text_size(px(22.))
         .line_height(px(29.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(label)
-}
-
-fn provider_switch(
-    id: &'static str,
-    label: &'static str,
-    enabled: bool,
-    color: Colors,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .role(gpui::accesskit::Role::Switch)
-        .aria_label(label)
-        .aria_toggled(if enabled {
-            gpui::accesskit::Toggled::True
-        } else {
-            gpui::accesskit::Toggled::False
-        })
-        .tab_index(0)
-        .cursor(CursorStyle::PointingHand)
-        .h(px(32.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .rounded(px(6.))
-        .focus_visible(move |style| style.bg(color.selection))
-        .child(if enabled { "On" } else { "Off" })
-        .child(
-            div()
-                .w(px(36.))
-                .h(px(20.))
-                .rounded_full()
-                .p(px(3.))
-                .flex()
-                .items_center()
-                .bg(if enabled { color.accent } else { color.muted })
-                .when(enabled, |track| track.justify_end())
-                .child(div().size(px(14.)).rounded_full().bg(color.base)),
-        )
 }

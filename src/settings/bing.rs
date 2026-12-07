@@ -1,13 +1,16 @@
 use std::sync::Arc;
 
-use gpui::{Context, EventEmitter, FontWeight, Window, div, prelude::*, px};
-
-use crate::{
-    popup::{Colors, activate},
-    translation::{Provider, TranslationBackend, bing::BingBackend},
+use gpui::{
+    Context, EventEmitter, FontWeight, Window,
+    component::{ActiveTheme, alert::Alert, switch::Switch},
+    div,
+    prelude::*,
+    px,
 };
 
-use super::{ProviderChanged, heading, preferences::PreferenceFile, provider_switch};
+use crate::translation::{Provider, TranslationBackend, bing::BingBackend};
+
+use super::{ProviderChanged, heading, preferences::PreferenceFile};
 
 const LABEL: &str = "Enable Bing Translator";
 
@@ -44,8 +47,8 @@ impl BingSettings {
             .then(|| self.backend.clone() as Arc<dyn TranslationBackend>)
     }
 
-    fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.enabled = !self.enabled;
+    fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.enabled = enabled;
         self.save_failed = self
             .preferences
             .save(&serde_json::json!({"enabled": self.enabled}))
@@ -57,7 +60,7 @@ impl BingSettings {
 
 impl Render for BingSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let color = Colors::for_appearance(cx.window_appearance());
+        let muted = cx.theme().muted_foreground;
         div()
             .flex()
             .flex_col()
@@ -70,14 +73,21 @@ impl Render for BingSettings {
                     .justify_between()
                     .gap(px(8.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(LABEL))
-                    .child(activate(
-                        provider_switch("bing-enabled", LABEL, self.enabled, color),
-                        cx.listener(|settings, _: &(), _, cx| settings.toggle(cx)),
-                    )),
+                    .child(
+                        Switch::new("bing-enabled")
+                            .checked(self.enabled)
+                            .accessibility_label(LABEL)
+                            .on_change(cx.listener(|settings, enabled: &bool, _, cx| {
+                                settings.set_enabled(*enabled, cx);
+                            })),
+                    ),
             )
-            .child(div().text_color(color.muted).child("No API key required."))
+            .child(div().text_color(muted).child("No API key required."))
             .when(self.save_failed, |panel| {
-                panel.child("Could not save the Bing Translator preference.")
+                panel.child(Alert::warning(
+                    "bing-save",
+                    "Could not save the Bing Translator preference.",
+                ))
             })
     }
 }

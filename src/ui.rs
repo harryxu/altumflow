@@ -1,0 +1,53 @@
+use gpui::{
+    Context, FontWeight, MouseButton, SharedString, Window,
+    component::{ActiveTheme, Theme, ThemeMode, searchable_list::SearchableListItem},
+    div,
+    prelude::*,
+    px,
+};
+
+pub fn follow_system_appearance<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
+    fn sync(window: &mut Window, cx: &mut gpui::App) {
+        if cx.theme().mode != ThemeMode::from(window.appearance()) {
+            Theme::sync_system_appearance(Some(window), cx);
+        }
+    }
+
+    sync(window, cx);
+    cx.observe_window_appearance(window, |_, window, cx| sync(window, cx))
+        .detach();
+}
+
+#[derive(Clone)]
+pub struct SelectOption<T> {
+    pub label: &'static str,
+    pub value: T,
+}
+
+impl<T: Clone + PartialEq + 'static> SearchableListItem for SelectOption<T> {
+    type Value = T;
+
+    fn title(&self) -> SharedString {
+        self.label.into()
+    }
+
+    fn value(&self) -> &T {
+        &self.value
+    }
+}
+
+pub fn window_title(title: &'static str) -> impl IntoElement {
+    div()
+        .h_full()
+        .flex_1()
+        .flex()
+        .items_center()
+        .text_size(px(13.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            // Use the press serial for a Wayland compositor move grab.
+            cx.stop_propagation();
+            window.start_window_move();
+        })
+        .child(title)
+}
