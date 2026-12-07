@@ -83,6 +83,13 @@ fn main() -> Result<()> {
                     {
                         continue;
                     }
+                    if let Err(error) = cx
+                        .background_executor()
+                        .spawn(async { desktop::prepare_popup() })
+                        .await
+                    {
+                        eprintln!("Could not prepare the translation popup. {error}");
+                    }
                     match cx
                         .update(|cx| Popup::open(source, dimensions.clone(), started, cx))
                         .await

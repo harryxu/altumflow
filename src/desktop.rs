@@ -18,6 +18,55 @@ const SHORTCUT_ID: &str = "translate-selection";
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
 const SELECTION_TIMEOUT: Duration = Duration::from_millis(350);
 
+#[cfg(target_os = "linux")]
+pub fn prepare_popup() -> Result<()> {
+    let is_hyprland = env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
+        desktop
+            .split(':')
+            .any(|name| name.eq_ignore_ascii_case("Hyprland"))
+    });
+    if !is_hyprland || env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none_or(|id| id.is_empty()) {
+        return Ok(());
+    }
+
+    let os_release = fs::read_to_string("/etc/os-release")
+        .or_else(|_| fs::read_to_string("/usr/lib/os-release"));
+    if !os_release.is_ok_and(|release| {
+        release.lines().any(|line| {
+            line.strip_prefix("ID=")
+                .is_some_and(|id| id.trim_matches(['"', '\'']) == "omarchy")
+        })
+    }) {
+        return Ok(());
+    }
+
+    let class = APP_ID.replace('.', "\\.");
+    let script = format!(
+        r#"
+local class = [[^{class}$]]
+for _, pattern in ipairs(o.floating_apps.class) do
+    if pattern == class then return end
+end
+o.window(class, {{ name = "altumflow-runtime-popup", float = true }})
+"#
+    );
+    // Omarchy recreates its Lua state on reload. Check its registration before
+    // opening each popup so the workspace rule keeps excluding Altumflow.
+    let output = std::process::Command::new("hyprctl")
+        .args(["eval", &script])
+        .output()
+        .context("Could not run hyprctl")?;
+    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "ok" {
+        bail!("Hyprland did not accept the Altumflow floating rule");
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn prepare_popup() -> Result<()> {
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub enum Command {
     Activate,

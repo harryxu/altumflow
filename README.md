@@ -13,18 +13,19 @@ cargo build --release --locked
 
 `altumflow serve` starts the resident instance. Use a global shortcut to call `altumflow translate`, using the absolute executable path if it is outside your desktop's search path. Altumflow also attempts to register a **Translate selection** action with the Global Shortcuts portal. Use one binding for the action. Set `ALTUMFLOW_NO_PORTAL=1` when starting the instance if you use a command binding and want to skip portal registration.
 
-The app ID is `io.github.harryxu.Altumflow`. On Omarchy or Hyprland, match that ID with floating and centering window rules. On KDE Plasma, set the window rule's **Initial placement** to **Centered** for the app. The title bar moves the popup and the lower-right corner resizes it. Popup size is remembered for the lifetime of the prototype.
+The app ID is `io.github.harryxu.Altumflow`. On Omarchy with Hyprland, Altumflow registers its floating rule at runtime before opening the popup. The rule leaves placement to the desktop and lets the popup reopen at its last size. The title bar moves the popup and the lower-right corner resizes it. Altumflow remembers the size until the resident process exits.
 
-For Hyprland's Lua configuration, the popup rule is:
+On other Hyprland setups, you can add an optional popup rule to the Lua configuration:
 
 ```lua
 hl.window_rule({
     name = "altumflow-popup",
     match = { class = [[^io\.github\.harryxu\.Altumflow$]] },
     float = true,
-    center = true,
 })
 ```
+
+On KDE Plasma, an app-specific window rule can set **Initial placement** to **Centered**.
 
 | Action | Shortcut |
 | --- | --- |
