@@ -31,9 +31,13 @@ On KDE Plasma, an app-specific window rule can set **Initial placement** to **Ce
 
 The popup fills the editable source field from the current selection and translates it when available. An empty selection opens a focused field. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The target defaults to Chinese. The popup shows a result section for each configured provider. Enter submits to the expanded providers, and expanding a provider submits the current text to that provider. The language choices and expansion state last for the resident session.
 
-## Configure Google Translate
+## Settings
 
-Open the popup and click the gear beside the close button. In the separate Settings window, enter an API key from a Google Cloud project with Cloud Translation enabled and save it. Altumflow uses the [Cloud Translation Basic v2 API](https://docs.cloud.google.com/translate/docs/reference/rest/v2/translate) through `curl`, which must be installed.
+Click the gear in the translation popup to open Settings. In **General**, choose a font size for the source text and translated text. The change applies immediately and is saved for the next launch.
+
+### Google Translate
+
+Select **Google Translate** in the Settings sidebar. Follow the links to enable Cloud Translation and create an API key, then paste and save the key. Altumflow uses the [Cloud Translation Basic v2 API](https://docs.cloud.google.com/translate/docs/reference/rest/v2/translate) through `curl`, which must be installed.
 
 The system keyring stores the API key when available. If the keyring is unavailable, Altumflow uses the key until the resident instance exits. Choose **Remove API key** to remove Google Translate from the popup.
 

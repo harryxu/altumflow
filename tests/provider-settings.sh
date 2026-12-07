@@ -11,11 +11,16 @@ chmod 700 "$fixture/runtime"
 cat >"$fixture/bin/curl" <<'SCRIPT'
 #!/bin/bash
 cat >/dev/null
+printf 'request\n' >>"$ALTUMFLOW_TEST_DIR/requests"
 printf '%s' '{"data":{"translations":[{"translatedText":"Confirmed cloud result"}]}}200'
+SCRIPT
+cat >"$fixture/bin/xdg-open" <<'SCRIPT'
+#!/bin/bash
+printf '%s\n' "$1" >"$ALTUMFLOW_TEST_DIR/opened-url"
 SCRIPT
 chmod +x "$fixture/bin/"*
 run=(env -u ALTUMFLOW_KEEP_POPUP_OPEN "PATH=$fixture/bin:$PATH" "DBUS_SESSION_BUS_ADDRESS=unix:path=$fixture/no-session-bus" ALTUMFLOW_NO_PORTAL=1
-    "XDG_RUNTIME_DIR=$fixture/runtime"
+    "ALTUMFLOW_TEST_DIR=$fixture" "XDG_CONFIG_HOME=$fixture/config" "XDG_RUNTIME_DIR=$fixture/runtime"
     "WAYLAND_DISPLAY=$display" "$app")
 
 cleanup() {
@@ -49,10 +54,28 @@ click() {
     swaymsg seat - cursor press button1 >/dev/null
     swaymsg seat - cursor release button1 >/dev/null
 }
-screen_text() {
+click_window() {
+    local x y
+    read -r x y < <(jq -r --argjson dx "$2" --argjson dy "$3" '.rect | "\(.x + $dx) \(.y + $dy)"' <<<"$1")
+    click "$x" "$y"
+}
+capture_window() {
     local geometry
     geometry="$(jq -r '.rect | "\(.x),\(.y) \(.width)x\(.height)"' <<<"$1")"
-    grim -g "$geometry" - | tesseract stdin stdout --psm 11 2>/dev/null
+    grim -g "$geometry" -
+}
+screen_text() {
+    capture_window "$1" | tesseract stdin stdout --psm 11 2>/dev/null
+}
+text_heights() {
+    capture_window "$1" | tesseract stdin stdout --psm 11 tsv 2>/dev/null | awk -F '\t' '
+        tolower($12) ~ /^s?ource$/ { source_height = $10 }
+        tolower($12) == "confirmed" { result_height = $10 }
+        END {
+            if (!source_height || !result_height) exit 1
+            print source_height, result_height
+        }
+    '
 }
 
 await_closed() {
@@ -78,9 +101,18 @@ settings="$(await_window "$popup_id.Settings")"
 test "$(jq .id <<<"$settings")" != "$(jq .id <<<"$popup")"
 test -n "$(window "$popup_id")"
 sleep .25
+screen_text "$settings" | rg -qi 'Font size'
+click_window "$settings" 65 102
+sleep .2
+click_window "$settings" 262 464
+for ((i=0; i<100; i++)); do
+    [[ -s "$fixture/opened-url" ]] && break
+    sleep .05
+done
+rg -qx 'https://console.cloud.google.com/apis/credentials' "$fixture/opened-url"
+click_window "$settings" 250 157
 wtype fixture-key
-read -r x y < <(jq -r '.rect | "\(.x + 63) \(.y + 216)"' <<<"$settings")
-click "$x" "$y"
+click_window "$settings" 220 227
 for ((i=0; i<20; i++)); do
     rendered="$(screen_text "$settings")"
     if rg -qi 'Keyring unavailable' <<<"$rendered"; then break; fi
@@ -101,17 +133,39 @@ for ((i=0; i<20; i++)); do
     rendered="$(screen_text "$popup")"
     if rg -qi 'Google Translate' <<<"$rendered" &&
         rg -qi 'Confirmed cloud result' <<<"$rendered"; then
-        read -r x y < <(jq -r '.rect | "\(.x + .width - 26) \(.y + 18)"' <<<"$popup")
-        click "$x" "$y"
-        await_closed "$popup_id"
-        test -n "$(window "$popup_id.Settings")"
-        read -r x y < <(jq -r '.rect | "\(.x + .width - 27) \(.y + 18)"' <<<"$settings")
-        click "$x" "$y"
-        await_closed "$popup_id.Settings"
-        exit 0
+        break
     fi
     sleep .1
 done
-printf '%s\n' "$rendered" >&2
-echo "The configured provider and translated text did not appear" >&2
-exit 1
+if ! rg -qi 'Confirmed cloud result' <<<"$rendered"; then
+    printf '%s\n' "$rendered" >&2
+    echo "The configured provider and translated text did not appear" >&2
+    exit 1
+fi
+
+before="$(text_heights "$popup")"
+read -r source_before result_before <<<"$before"
+swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
+click_window "$settings" 66 63
+click_window "$settings" 370 185
+jq -e '.font_size == 28' "$fixture/config/altumflow/appearance.json" >/dev/null
+swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
+# Moving over the popup keeps the settings window from covering it on pointer-follow setups.
+read -r x y < <(jq -r '.rect | "\(.x + 50) \(.y + 60)"' <<<"$popup")
+swaymsg seat - cursor set "$x" "$y" >/dev/null
+sleep .25
+after="$(text_heights "$popup")"
+read -r source_after result_after <<<"$after"
+if ((source_after <= source_before || result_after <= result_before)); then
+    echo "The font size did not increase for both texts" >&2
+    exit 1
+fi
+test "$(wc -l <"$fixture/requests")" -eq 1
+
+read -r x y < <(jq -r '.rect | "\(.x + .width - 26) \(.y + 18)"' <<<"$popup")
+click "$x" "$y"
+await_closed "$popup_id"
+test -n "$(window "$popup_id.Settings")"
+read -r x y < <(jq -r '.rect | "\(.x + .width - 27) \(.y + 18)"' <<<"$settings")
+click "$x" "$y"
+await_closed "$popup_id.Settings"

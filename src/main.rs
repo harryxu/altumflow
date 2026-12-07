@@ -10,7 +10,7 @@ use anyhow::{Context as _, Result, bail};
 use desktop::{Command, Instance};
 use gpui::{AppContext as _, QuitMode, SharedString, WindowHandle, px, size};
 use popup::{Popup, PopupPreferences};
-use settings::ProviderSettings;
+use settings::AppSettings;
 
 fn main() -> Result<()> {
     let mut arguments = env::args().skip(1);
@@ -52,7 +52,7 @@ fn main() -> Result<()> {
             }
             Popup::bind_keys(cx);
             settings::bind_keys(cx);
-            let settings = cx.new(ProviderSettings::load);
+            let settings = cx.new(AppSettings::load);
             let auto_dismiss =
                 env::var_os("ALTUMFLOW_KEEP_POPUP_OPEN").as_deref() != Some("1".as_ref());
             let is_hyprland = desktop::is_hyprland();

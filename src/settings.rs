@@ -1,78 +1,77 @@
+mod general;
+mod google;
+
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FontWeight, KeyBinding, MouseButton, Window,
-    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, actions, div, prelude::*, px,
-    size,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight, KeyBinding, MouseButton,
+    Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, actions, div, prelude::*,
+    px, size,
 };
 
 use crate::{
     popup::{Colors, Icon, activate, control, icon_button},
-    source_input::SourceInput,
-    translation::{Provider, TranslationBackend, google::GoogleBackend},
+    translation::{Provider, TranslationBackend},
 };
+use general::GeneralSettings;
+use google::{GoogleCredentialsChanged, GooglePanel, GoogleSettings};
 
 const SETTINGS_ID: &str = "io.github.harryxu.Altumflow.Settings";
-const GOOGLE_CREDENTIAL: &str = "io.github.harryxu.Altumflow/google-cloud-translation";
 
-actions!(
-    settings,
-    [CloseSettings, SaveGoogleKey, NextControl, PreviousControl]
-);
+actions!(settings, [CloseSettings, NextControl, PreviousControl]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseSettings, Some("Settings")),
+        KeyBinding::new("tab", NextControl, Some("Settings")),
+        KeyBinding::new("shift-tab", PreviousControl, Some("Settings")),
+    ]);
+    google::bind_keys(cx);
+}
 
 #[derive(Default)]
-struct SettingsWindow {
+struct WindowState {
     opening: Cell<bool>,
-    handle: Cell<Option<WindowHandle<Settings>>>,
+    handle: Cell<Option<WindowHandle<SettingsWindow>>>,
 }
 
 pub struct ProviderChanged(pub Provider);
 
-impl EventEmitter<ProviderChanged> for ProviderSettings {}
+impl EventEmitter<ProviderChanged> for AppSettings {}
 
-pub struct ProviderSettings {
-    google: Option<Arc<GoogleBackend>>,
-    key_is_persistent: bool,
-    busy: bool,
-    status: Option<&'static str>,
-    window: Rc<SettingsWindow>,
+pub struct AppSettings {
+    general: Entity<GeneralSettings>,
+    google: Entity<GoogleSettings>,
+    window: Rc<WindowState>,
 }
 
-impl ProviderSettings {
+impl AppSettings {
     pub fn load(cx: &mut Context<Self>) -> Self {
-        let read = cx.read_credentials(GOOGLE_CREDENTIAL);
-        cx.spawn(async move |settings, cx| {
-            let backend = read
-                .await
-                .ok()
-                .flatten()
-                .and_then(|(_, password)| String::from_utf8(password).ok())
-                .and_then(GoogleBackend::new)
-                .map(Arc::new);
-            let _ = settings.update(cx, |settings, cx| {
-                settings.key_is_persistent = backend.is_some();
-                settings.replace_google(backend, cx);
-                settings.busy = false;
-                cx.notify();
-            });
+        let google = cx.new(GoogleSettings::load);
+        cx.subscribe(&google, |_, _, _: &GoogleCredentialsChanged, cx| {
+            cx.emit(ProviderChanged(Provider::Google));
         })
         .detach();
         Self {
-            google: None,
-            key_is_persistent: false,
-            busy: true,
-            status: None,
+            general: cx.new(GeneralSettings::load),
+            google,
             window: Rc::default(),
         }
     }
 
-    pub fn backend(&self, provider: Provider) -> Option<Arc<dyn TranslationBackend>> {
+    pub fn backend(&self, provider: Provider, cx: &App) -> Option<Arc<dyn TranslationBackend>> {
         match provider {
-            Provider::Google => self
-                .google
-                .clone()
-                .map(|backend| backend as Arc<dyn TranslationBackend>),
+            Provider::Google => self.google.read(cx).backend(),
         }
+    }
+
+    pub fn font_size(&self, cx: &App) -> gpui::Pixels {
+        self.general.read(cx).font_size()
+    }
+
+    pub fn observe_font_size<V: 'static>(settings: &Entity<Self>, cx: &mut Context<V>) {
+        let general = settings.read(cx).general.clone();
+        cx.observe(&general, |_, _, cx| cx.notify()).detach();
     }
 
     pub fn window_is_open(&self) -> bool {
@@ -92,13 +91,13 @@ impl ProviderSettings {
             return;
         }
         state.opening.set(true);
-        let bounds = Bounds::centered(None, size(px(450.), px(250.)), cx);
+        let bounds = Bounds::centered(None, size(px(640.), px(540.)), cx);
         let window_state = state.clone();
         let open = cx.open_window(
             WindowOptions {
                 app_id: Some(SETTINGS_ID.to_owned()),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(360.), px(220.))),
+                window_min_size: Some(size(px(480.), px(300.))),
                 window_decorations: Some(WindowDecorations::Client),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some("Altumflow Settings".into()),
@@ -107,30 +106,18 @@ impl ProviderSettings {
                 ..Default::default()
             },
             move |window, cx| {
+                let settings = settings.read(cx);
+                let general = settings.general.clone();
+                let credentials = settings.google.clone();
                 cx.new(|cx| {
-                    let color = Colors::for_appearance(window.appearance());
-                    let key_input = cx.new(|cx| {
-                        let mut input = SourceInput::secret(
-                            "Google Cloud API key",
-                            "Enter Google Cloud API key",
-                            cx,
-                        );
-                        input.set_colors(color.muted, color.accent, color.selection);
-                        input
-                    });
-                    cx.observe_window_appearance(window, |view: &mut Settings, window, cx| {
-                        let color = Colors::for_appearance(window.appearance());
-                        view.key_input.update(cx, |input, cx| {
-                            input.set_colors(color.muted, color.accent, color.selection);
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                    key_input.read(cx).focus.clone().focus(window, cx);
-                    cx.observe(&settings, |_, _, cx| cx.notify()).detach();
-                    Settings {
-                        settings,
-                        key_input,
+                    let google = cx.new(|cx| GooglePanel::new(credentials, window, cx));
+                    let focus = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
+                    focus[Section::General as usize].focus(window, cx);
+                    SettingsWindow {
+                        selected: Section::General,
+                        focus,
+                        general,
+                        google,
                         window_state,
                     }
                 })
@@ -146,157 +133,131 @@ impl ProviderSettings {
         })
         .detach();
     }
+}
 
-    fn replace_google(&mut self, backend: Option<Arc<GoogleBackend>>, cx: &mut Context<Self>) {
-        if self.google != backend {
-            self.google = backend;
-            cx.emit(ProviderChanged(Provider::Google));
-        }
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    General,
+    Google,
+}
 
-    fn save(&mut self, key: String, cx: &mut Context<Self>) -> bool {
-        if self.busy {
-            return false;
+impl Section {
+    fn name(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Google => Provider::Google.name(),
         }
-        let Some(backend) = GoogleBackend::new(key).map(Arc::new) else {
-            self.status = Some("Enter a valid Google Cloud API key.");
-            cx.notify();
-            return false;
-        };
-        self.busy = true;
-        self.status = None;
-        let write = cx.write_credentials(GOOGLE_CREDENTIAL, "google-cloud", backend.api_key());
-        cx.spawn(async move |settings, cx| {
-            let stored = write.await.is_ok();
-            let _ = settings.update(cx, |settings, cx| {
-                settings.replace_google(Some(backend), cx);
-                settings.key_is_persistent |= stored;
-                settings.busy = false;
-                settings.status = Some(if stored {
-                    "API key saved."
-                } else {
-                    "Keyring unavailable. This key is active for this session."
-                });
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-        true
-    }
-
-    fn remove(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.google.is_none() {
-            return;
-        }
-        if !self.key_is_persistent {
-            self.replace_google(None, cx);
-            self.status = Some("API key removed.");
-            cx.notify();
-            return;
-        }
-        self.busy = true;
-        let delete = cx.delete_credentials(GOOGLE_CREDENTIAL);
-        cx.spawn(async move |settings, cx| {
-            let removed = delete.await.is_ok();
-            let _ = settings.update(cx, |settings, cx| {
-                if removed {
-                    settings.replace_google(None, cx);
-                    settings.key_is_persistent = false;
-                }
-                settings.busy = false;
-                settings.status = Some(if removed {
-                    "API key removed."
-                } else {
-                    "Could not remove the API key from the keyring."
-                });
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 }
 
-struct Settings {
-    settings: Entity<ProviderSettings>,
-    key_input: Entity<SourceInput>,
-    window_state: Rc<SettingsWindow>,
+struct SettingsWindow {
+    selected: Section,
+    focus: [FocusHandle; 2],
+    general: Entity<GeneralSettings>,
+    google: Entity<GooglePanel>,
+    window_state: Rc<WindowState>,
 }
 
-impl Drop for Settings {
+impl Drop for SettingsWindow {
     fn drop(&mut self) {
         self.window_state.handle.set(None);
     }
 }
 
-impl Settings {
-    pub fn bind_keys(cx: &mut App) {
-        cx.bind_keys([
-            KeyBinding::new("escape", CloseSettings, Some("ProviderSettings")),
-            KeyBinding::new("enter", SaveGoogleKey, Some("SecretInput")),
-            KeyBinding::new("tab", NextControl, Some("ProviderSettings")),
-            KeyBinding::new("shift-tab", PreviousControl, Some("ProviderSettings")),
-        ]);
-    }
-
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = self.key_input.read(cx);
-        if input.is_composing() || self.settings.read(cx).busy {
-            return;
-        }
-        let key = input.text.trim().to_owned();
-        if self
-            .settings
-            .update(cx, |settings, cx| settings.save(key, cx))
-        {
-            self.key_input
-                .update(cx, |input, cx| input.reset(String::new(), window, cx));
-        }
+impl SettingsWindow {
+    fn select(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus[section as usize].focus(window, cx);
+        self.selected = section;
+        cx.notify();
     }
 }
 
-pub fn bind_keys(cx: &mut App) {
-    Settings::bind_keys(cx);
-}
-
-impl Render for Settings {
+impl Render for SettingsWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let color = Colors::for_appearance(cx.window_appearance());
-        let settings = self.settings.read(cx);
-        let configured = settings.google.is_some();
-        let busy = settings.busy;
-        let status = if busy {
-            "Working…"
-        } else {
-            settings.status.unwrap_or(if configured {
-                "API key configured."
-            } else {
-                "No API key configured."
-            })
-        };
+        let sidebar = div()
+            .id("settings-categories")
+            .w(px(152.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .p(px(10.))
+            .bg(color.panel)
+            .border_r_1()
+            .border_color(color.separator)
+            .role(gpui::accesskit::Role::ListBox)
+            .aria_label("Settings categories")
+            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "up" | "down") {
+                    cx.stop_propagation();
+                    let next = match view.selected {
+                        Section::General => Section::Google,
+                        Section::Google => Section::General,
+                    };
+                    view.select(next, window, cx);
+                }
+            }))
+            .children([Section::General, Section::Google].map(|section| {
+                let selected = self.selected == section;
+                let focus = self.focus[section as usize].clone();
+                activate(
+                    control(
+                        ("settings-section", section as usize),
+                        section.name(),
+                        color,
+                    )
+                    .track_focus(&focus)
+                    .role(gpui::accesskit::Role::ListBoxOption)
+                    .aria_selected(selected)
+                    .h(px(34.))
+                    .flex()
+                    .items_center()
+                    .when(selected, |row| {
+                        row.bg(color.selection)
+                            .text_color(color.text)
+                            .font_weight(FontWeight::SEMIBOLD)
+                    }),
+                    cx.listener(move |view, _: &(), window, cx| {
+                        view.select(section, window, cx);
+                    }),
+                )
+            }));
+        let content = div()
+            .id(("settings-page", self.selected as usize))
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_y_scroll()
+            .p(px(24.))
+            .child(match self.selected {
+                Section::General => self.general.clone().into_any_element(),
+                Section::Google => self.google.clone().into_any_element(),
+            });
+
         div()
-            .id("provider-settings")
-            .key_context("ProviderSettings")
+            .id("settings")
+            .key_context("Settings")
             .size_full()
             .flex()
             .flex_col()
+            .text_size(px(14.))
+            .line_height(px(21.))
             .bg(color.base)
             .border_1()
             .border_color(color.separator)
             .text_color(color.text)
             .on_action(|_: &CloseSettings, window, _| window.remove_window())
-            .on_action(
-                cx.listener(|settings, _: &SaveGoogleKey, window, cx| settings.save(window, cx)),
-            )
             .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
             .child(
                 div()
                     .h(px(36.))
+                    .flex_none()
                     .px(px(13.))
                     .flex()
                     .items_center()
+                    .border_b_1()
+                    .border_color(color.separator)
                     .child(
                         div()
                             .h_full()
@@ -320,56 +281,19 @@ impl Render for Settings {
             )
             .child(
                 div()
-                    .p(px(16.))
                     .flex()
-                    .flex_col()
-                    .gap(px(9.))
-                    .child(
-                        div()
-                            .text_size(px(19.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Translation providers"),
-                    )
-                    .child(div().text_size(px(15.)).child(Provider::Google.name()))
-                    .child(
-                        div()
-                            .bg(color.panel)
-                            .rounded(px(6.))
-                            .px(px(8.))
-                            .py(px(4.))
-                            .child(self.key_input.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(color.muted)
-                            .child(status),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(activate(
-                                control("save-key", "Save API key", color)
-                                    .bg(color.panel)
-                                    .tab_index(0)
-                                    .tab_stop(!busy),
-                                cx.listener(|settings, _: &(), window, cx| {
-                                    settings.save(window, cx)
-                                }),
-                            ))
-                            .when(configured, |row| {
-                                row.child(activate(
-                                    control("remove-key", "Remove API key", color)
-                                        .tab_index(0)
-                                        .tab_stop(!busy),
-                                    cx.listener(|view, _: &(), _, cx| {
-                                        view.settings.update(cx, ProviderSettings::remove)
-                                    }),
-                                ))
-                            }),
-                    ),
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(sidebar)
+                    .child(content),
             )
     }
+}
+
+fn heading(label: &'static str) -> impl IntoElement {
+    div()
+        .text_size(px(22.))
+        .line_height(px(29.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label)
 }

@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::{
     desktop::APP_ID,
-    settings::{ProviderChanged, ProviderSettings},
+    settings::{ProviderChanged, AppSettings},
     source_input::{SourceChanged, SourceInput},
     translation::{Language, Provider},
 };
@@ -63,7 +63,7 @@ enum ProviderResult {
 pub struct Popup {
     source: Entity<SourceInput>,
     preferences: Rc<Cell<PopupPreferences>>,
-    settings: Entity<ProviderSettings>,
+    settings: Entity<AppSettings>,
     results: [ProviderResult; Provider::ALL.len()],
     menu: Option<LanguageMenu>,
     menu_focus: [FocusHandle; 2],
@@ -88,7 +88,7 @@ impl Popup {
         source: Result<Option<String>, SharedString>,
         dimensions: PopupSize,
         preferences: Rc<Cell<PopupPreferences>>,
-        settings: Entity<ProviderSettings>,
+        settings: Entity<AppSettings>,
         started: Instant,
         dismiss_on_focus_loss: bool,
         cx: &mut App,
@@ -136,6 +136,7 @@ impl Popup {
                         },
                     )
                     .detach();
+                    AppSettings::observe_font_size(&settings, cx);
                     cx.observe_window_bounds(window, move |_, window, _| {
                         dimensions.set(window.viewport_size());
                     })
@@ -218,7 +219,7 @@ impl Popup {
             return;
         }
 
-        let Some(backend) = self.settings.read(cx).backend(provider) else {
+        let Some(backend) = self.settings.read(cx).backend(provider, cx) else {
             return;
         };
         let text = input.text.clone();
@@ -456,6 +457,7 @@ impl Popup {
                     false,
                 ),
             };
+            let text_size = if can_copy { self.settings.read(cx).font_size(cx) } else { px(14.) };
             card = card.child(
                 div()
                     .px(px(13.))
@@ -466,8 +468,8 @@ impl Popup {
                             .min_h(px(39.))
                             .max_h(px(158.))
                             .overflow_y_scroll()
-                            .text_size(if can_copy { px(20.) } else { px(14.) })
-                            .line_height(px(27.))
+                            .text_size(text_size)
+                            .line_height(text_size * 1.35)
                             .text_color(if can_copy { color.text } else { color.muted })
                             .child(result),
                     )
@@ -512,14 +514,15 @@ impl Popup {
         // GPUI's default lifecycle provides the current desktop appearance to each frame.
         let color = Colors::for_appearance(cx.window_appearance());
         let preferences = self.preferences.get();
+        let text_size = self.settings.read(cx).font_size(cx);
         let source = div()
             .rounded(px(12.))
             .bg(color.panel)
             .p(px(11.))
             .child(
                 div()
-                    .text_size(px(19.))
-                    .line_height(px(27.))
+                    .text_size(text_size)
+                    .line_height(text_size * 1.35)
                     .child(self.source.clone()),
             )
             .children(self.capture_error.iter().cloned().map(|error| {
@@ -566,7 +569,7 @@ impl Popup {
                     .child(languages)
                     .children(
                         Provider::ALL.into_iter()
-                            .filter(|&provider| self.settings.read(cx).backend(provider).is_some())
+                            .filter(|&provider| self.settings.read(cx).backend(provider, cx).is_some())
                             .map(|provider| self.provider_card(provider, color, cx)),
                     ),
             );
@@ -589,7 +592,7 @@ impl Popup {
                     .child("Altumflow"),
             )
             .child(icon_button("settings", "Settings", Icon::Settings, color,
-                cx.listener(|popup, _: &(), _, cx| ProviderSettings::open(popup.settings.clone(), cx)),
+                cx.listener(|popup, _: &(), _, cx| AppSettings::open(popup.settings.clone(), cx)),
             ))
             .child(icon_button("close", "Close", Icon::Close, color,
                 |_, window, _| window.remove_window(),
