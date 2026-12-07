@@ -62,6 +62,7 @@ enum ProviderResult {
 
 pub struct Popup {
     source: Entity<SourceInput>,
+    source_dirty: bool,
     preferences: Rc<Cell<PopupPreferences>>,
     settings: Entity<AppSettings>,
     results: [ProviderResult; Provider::ALL.len()],
@@ -120,7 +121,7 @@ impl Popup {
                         };
                     cx.subscribe(&input, |popup: &mut Self, _, _: &SourceChanged, cx| {
                         popup.capture_error = None;
-                        popup.clear_results();
+                        popup.source_dirty = true;
                         cx.notify();
                     })
                     .detach();
@@ -155,6 +156,7 @@ impl Popup {
                     }
                     let mut popup = Self {
                         source: input,
+                        source_dirty: false,
                         preferences,
                         settings,
                         results: Default::default(),
@@ -194,6 +196,8 @@ impl Popup {
             input.focus.clone()
         });
         focus.focus(window, cx);
+        self.source_dirty = false;
+        self.clear_results();
         self.translate_expanded(cx);
     }
 
@@ -203,7 +207,6 @@ impl Popup {
     }
 
     fn translate_expanded(&mut self, cx: &mut Context<Self>) {
-        self.clear_results();
         let preferences = self.preferences.get();
         for provider in Provider::ALL {
             if preferences.expanded[provider.index()] {
@@ -215,7 +218,7 @@ impl Popup {
 
     fn translate(&mut self, provider: Provider, cx: &mut Context<Self>) {
         let input = self.source.read(cx);
-        if input.text.trim().is_empty() || input.is_composing() {
+        if self.source_dirty || input.text.trim().is_empty() || input.is_composing() {
             return;
         }
 
@@ -245,8 +248,12 @@ impl Popup {
         let index = provider.index();
         preferences.expanded[index] = !preferences.expanded[index];
         self.preferences.set(preferences);
-        self.results[index] = ProviderResult::Empty;
-        if preferences.expanded[index] {
+        if preferences.expanded[index]
+            && matches!(
+                self.results[index],
+                ProviderResult::Empty | ProviderResult::Failed(_)
+            )
+        {
             self.translate(provider, cx);
         }
         self.menu = None;
@@ -277,7 +284,8 @@ impl Popup {
         self.preferences.set(preferences);
         self.menu_focus[menu.index()].focus(window, cx);
         self.menu = None;
-        if changed {
+        if changed && !self.source_dirty {
+            self.clear_results();
             self.translate_expanded(cx);
         } else {
             cx.notify();
@@ -449,13 +457,7 @@ impl Popup {
                     let _pending = task;
                     ("Translating…".into(), false)
                 }
-                ProviderResult::Empty if self.source.read(cx).text.trim().is_empty() => {
-                    ("Enter source text to translate.".into(), false)
-                }
-                ProviderResult::Empty => (
-                    "Press Enter in the source field to translate.".into(),
-                    false,
-                ),
+                ProviderResult::Empty => return card,
             };
             let text_size = if can_copy { self.settings.read(cx).font_size(cx) } else { px(14.) };
             card = card.child(
@@ -624,12 +626,17 @@ impl Popup {
             }))
             .on_action(cx.listener(|popup, _: &TranslateSource, _, cx| {
                 if !popup.source.read(cx).is_composing() {
+                    if std::mem::take(&mut popup.source_dirty) {
+                        popup.clear_results();
+                    }
                     popup.translate_expanded(cx);
                 }
             }))
             .on_action(cx.listener(|popup, _: &CopyTranslation, _, cx| {
+                let expanded = popup.preferences.get().expanded;
                 let provider = Provider::ALL.into_iter().find(|provider| {
-                    matches!(popup.results[provider.index()], ProviderResult::Ready(_))
+                    let index = provider.index();
+                    expanded[index] && matches!(popup.results[index], ProviderResult::Ready(_))
                 });
                 if provider.is_some() {
                     popup.copy(provider, cx);

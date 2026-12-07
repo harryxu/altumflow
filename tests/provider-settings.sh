@@ -11,7 +11,7 @@ mkdir "$fixture/bin" "$fixture/runtime"
 chmod 700 "$fixture/runtime"
 cat >"$fixture/bin/curl" <<'SCRIPT'
 #!/bin/bash
-cat >/dev/null
+request="$(cat)"
 case "${*: -1}" in
     */translate_a/single)
         printf 'free\n' >>"$ALTUMFLOW_TEST_DIR/requests"
@@ -19,7 +19,11 @@ case "${*: -1}" in
         ;;
     *)
         printf 'cloud\n' >>"$ALTUMFLOW_TEST_DIR/requests"
-        printf '%s' '{"data":{"translations":[{"translatedText":"Confirmed cloud result"}]}}200'
+        if [[ "$request" == *updated* ]]; then
+            printf '%s' '{"data":{"translations":[{"translatedText":"Updated cloud result"}]}}200'
+        else
+            printf '%s' '{"data":{"translations":[{"translatedText":"Confirmed cloud result"}]}}200'
+        fi
         ;;
 esac
 SCRIPT
@@ -144,7 +148,14 @@ swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 sleep .15
 read -r x y < <(jq -r '.rect | "\(.x + 50) \(.y + 60)"' <<<"$popup")
 click "$x" "$y"
-wtype 'source text' -s 150 -k Return
+wtype 'source text'
+sleep .2
+if screen_text "$popup" | rg -qi 'Press Enter'; then
+    echo "The empty result card showed a submission prompt" >&2
+    exit 1
+fi
+test ! -e "$fixture/requests"
+wtype -s 150 -k Return
 for ((i=0; i<20; i++)); do
     rendered="$(screen_text "$popup")"
     if rg -qi 'Google Translate' <<<"$rendered" &&
@@ -156,6 +167,21 @@ done
 if ! rg -qi 'Confirmed cloud result' <<<"$rendered"; then
     printf '%s\n' "$rendered" >&2
     echo "The configured provider and translated text did not appear" >&2
+    exit 1
+fi
+
+# Reopening the provider card restores its result without sending the same text again.
+click_window "$popup" 140 252
+sleep .15
+if screen_text "$popup" | rg -qi 'Confirmed cloud result'; then
+    echo "The provider result stayed visible after collapsing" >&2
+    exit 1
+fi
+click_window "$popup" 140 252
+sleep .25
+screen_text "$popup" | rg -qi 'Confirmed cloud result'
+if [[ "$(cat "$fixture/requests")" != cloud ]]; then
+    echo "Reopening the provider card sent another translation request" >&2
     exit 1
 fi
 
@@ -229,6 +255,35 @@ for ((i=0; i<20; i++)); do
 done
 rg -qi 'Confirmed cloud result' <<<"$rendered"
 test "$(cat "$fixture/requests")" = $'cloud\nfree\ncloud'
+
+# Edits and panel visibility changes keep the displayed translation until Enter submits the draft.
+click_window "$popup" 110 60
+wtype ' updated'
+sleep .2
+rendered="$(screen_text "$popup")"
+if ! rg -qi 'Confirmed cloud result' <<<"$rendered"; then
+    echo "Editing the source cleared the previous translation" >&2
+    exit 1
+fi
+if rg -qi 'Press Enter' <<<"$rendered"; then
+    echo "The result card showed a submission prompt" >&2
+    exit 1
+fi
+click_window "$popup" 140 252
+click_window "$popup" 140 252
+sleep .2
+screen_text "$popup" | rg -qi 'Confirmed cloud result'
+test "$(cat "$fixture/requests")" = $'cloud\nfree\ncloud'
+
+click_window "$popup" 110 60
+wtype -s 150 -k Return
+for ((i=0; i<20; i++)); do
+    rendered="$(screen_text "$popup")"
+    if rg -qi 'Updated cloud result' <<<"$rendered"; then break; fi
+    sleep .1
+done
+rg -qi 'Updated cloud result' <<<"$rendered"
+test "$(cat "$fixture/requests")" = $'cloud\nfree\ncloud\ncloud'
 
 read -r x y < <(jq -r '.rect | "\(.x + .width - 26) \(.y + 18)"' <<<"$popup")
 click "$x" "$y"
