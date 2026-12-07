@@ -304,7 +304,7 @@ impl Popup {
                 .rounded(px(9.))
                 .text_size(px(14.))
                 .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
+                .cursor_default()
                 .hover(move |style| style.bg(color.hover))
                 .focus_visible(move |style| style.bg(color.hover))
                 .child(label)
@@ -396,7 +396,7 @@ impl Popup {
                 .items_center()
                 .justify_between()
                 .px(px(13.))
-                .cursor_pointer()
+                .cursor_default()
                 .hover(move |style| style.bg(color.hover))
                 .focus_visible(move |style| style.bg(color.hover))
                 .child(
@@ -667,7 +667,7 @@ fn control(
         .px(px(7.))
         .py(px(3.))
         .rounded(px(6.))
-        .cursor_pointer()
+        .cursor_default()
         .role(gpui::accesskit::Role::Button)
         .text_size(px(13.))
         .hover(move |style| style.bg(color.hover))
@@ -682,17 +682,28 @@ fn copy_button(
     color: Colors,
     action: impl Fn(&(), &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let button = control(id, "Copy", color)
+    let button = div()
+        .id(id)
+        .role(gpui::accesskit::Role::Button)
         .aria_label(label)
+        .size(px(24.))
+        .rounded(px(5.))
+        .cursor_default()
         .flex()
         .items_center()
-        .gap(px(5.))
-        .text_color(color.muted)
+        .justify_center()
         .child(icon(Icon::Copy, color.muted));
     if enabled {
-        activate(button.tab_stop(true), action).into_any_element()
+        activate(
+            button
+                .tab_stop(true)
+                .hover(move |style| style.bg(color.hover))
+                .focus_visible(move |style| style.bg(color.hover)),
+            action,
+        )
+        .into_any_element()
     } else {
-        button.opacity(0.65).cursor_default().into_any_element()
+        button.opacity(0.65).into_any_element()
     }
 }
 
