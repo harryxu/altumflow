@@ -1,3 +1,4 @@
+mod bing;
 mod general;
 mod google;
 mod preferences;
@@ -5,15 +6,16 @@ mod preferences;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight, KeyBinding, MouseButton,
-    Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, actions, div, prelude::*,
-    px, size,
+    App, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle, FontWeight, KeyBinding,
+    MouseButton, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, actions,
+    div, prelude::*, px, size,
 };
 
 use crate::{
     popup::{Colors, Icon, activate, control, icon_button},
     translation::{Provider, TranslationBackend},
 };
+use bing::BingSettings;
 use general::GeneralSettings;
 use google::{GooglePanel, GoogleSettings, GoogleSettingsChanged};
 
@@ -43,6 +45,7 @@ impl EventEmitter<ProviderChanged> for AppSettings {}
 pub struct AppSettings {
     general: Entity<GeneralSettings>,
     google: Entity<GoogleSettings>,
+    bing: Entity<BingSettings>,
     window: Rc<WindowState>,
 }
 
@@ -53,7 +56,13 @@ impl AppSettings {
             cx.emit(ProviderChanged(Provider::Google));
         })
         .detach();
+        let bing = cx.new(|_| BingSettings::load());
+        cx.subscribe(&bing, |_, _, event: &ProviderChanged, cx| {
+            cx.emit(ProviderChanged(event.0));
+        })
+        .detach();
         Self {
+            bing,
             general: cx.new(GeneralSettings::load),
             google,
             window: Rc::default(),
@@ -63,12 +72,14 @@ impl AppSettings {
     pub fn provider_enabled(&self, provider: Provider, cx: &App) -> bool {
         match provider {
             Provider::Google => self.google.read(cx).is_enabled(),
+            Provider::Bing => self.bing.read(cx).is_enabled(),
         }
     }
 
     pub fn backend(&self, provider: Provider, cx: &App) -> Option<Arc<dyn TranslationBackend>> {
         match provider {
             Provider::Google => self.google.read(cx).backend(),
+            Provider::Bing => self.bing.read(cx).backend(),
         }
     }
 
@@ -116,6 +127,7 @@ impl AppSettings {
                 let settings = settings.read(cx);
                 let general = settings.general.clone();
                 let credentials = settings.google.clone();
+                let bing = settings.bing.clone();
                 cx.new(|cx| {
                     let google = cx.new(|cx| GooglePanel::new(credentials, window, cx));
                     let focus = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
@@ -125,6 +137,7 @@ impl AppSettings {
                         focus,
                         general,
                         google,
+                        bing,
                         window_state,
                     }
                 })
@@ -146,22 +159,27 @@ impl AppSettings {
 enum Section {
     General,
     Google,
+    Bing,
 }
 
 impl Section {
+    const ALL: [Self; 3] = [Self::General, Self::Google, Self::Bing];
+
     fn name(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Google => Provider::Google.name(),
+            Self::Bing => Provider::Bing.name(),
         }
     }
 }
 
 struct SettingsWindow {
     selected: Section,
-    focus: [FocusHandle; 2],
+    focus: [FocusHandle; Section::ALL.len()],
     general: Entity<GeneralSettings>,
     google: Entity<GooglePanel>,
+    bing: Entity<BingSettings>,
     window_state: Rc<WindowState>,
 }
 
@@ -196,16 +214,17 @@ impl Render for SettingsWindow {
             .role(gpui::accesskit::Role::ListBox)
             .aria_label("Settings categories")
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "up" | "down") {
-                    cx.stop_propagation();
-                    let next = match view.selected {
-                        Section::General => Section::Google,
-                        Section::Google => Section::General,
-                    };
-                    view.select(next, window, cx);
-                }
+                let count = Section::ALL.len();
+                let index = view.selected as usize;
+                let next = match event.keystroke.key.as_str() {
+                    "up" => (index + count - 1) % count,
+                    "down" => (index + 1) % count,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                view.select(Section::ALL[next], window, cx);
             }))
-            .children([Section::General, Section::Google].map(|section| {
+            .children(Section::ALL.map(|section| {
                 let selected = self.selected == section;
                 let focus = self.focus[section as usize].clone();
                 activate(
@@ -239,6 +258,7 @@ impl Render for SettingsWindow {
             .child(match self.selected {
                 Section::General => self.general.clone().into_any_element(),
                 Section::Google => self.google.clone().into_any_element(),
+                Section::Bing => self.bing.clone().into_any_element(),
             });
 
         div()
@@ -303,4 +323,42 @@ fn heading(label: &'static str) -> impl IntoElement {
         .line_height(px(29.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(label)
+}
+
+fn provider_switch(
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+    color: Colors,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .role(gpui::accesskit::Role::Switch)
+        .aria_label(label)
+        .aria_toggled(if enabled {
+            gpui::accesskit::Toggled::True
+        } else {
+            gpui::accesskit::Toggled::False
+        })
+        .tab_index(0)
+        .cursor(CursorStyle::PointingHand)
+        .h(px(32.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(6.))
+        .focus_visible(move |style| style.bg(color.selection))
+        .child(if enabled { "On" } else { "Off" })
+        .child(
+            div()
+                .w(px(36.))
+                .h(px(20.))
+                .rounded_full()
+                .p(px(3.))
+                .flex()
+                .items_center()
+                .bg(if enabled { color.accent } else { color.muted })
+                .when(enabled, |track| track.justify_end())
+                .child(div().size(px(14.)).rounded_full().bg(color.base)),
+        )
 }

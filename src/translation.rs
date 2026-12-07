@@ -1,4 +1,6 @@
+pub(crate) mod bing;
 pub(crate) mod google;
+mod http;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Language {
@@ -35,20 +37,23 @@ impl Language {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
     Google,
+    Bing,
 }
 
 impl Provider {
-    pub const ALL: [Self; 1] = [Self::Google];
+    pub const ALL: [Self; 2] = [Self::Google, Self::Bing];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Google => "Google Translate",
+            Self::Bing => "Bing Translator",
         }
     }
 
     pub fn index(self) -> usize {
         match self {
             Self::Google => 0,
+            Self::Bing => 1,
         }
     }
 }

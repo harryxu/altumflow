@@ -1,9 +1,7 @@
-use std::{
-    io::Write,
-    process::{Command, Stdio},
+use super::{
+    Language, Translation, TranslationBackend,
+    http::{self, RequestError},
 };
-
-use super::{Language, Translation, TranslationBackend};
 
 const CLOUD_ENDPOINT: &str = "https://translation.googleapis.com/language/translate/v2";
 const FREE_ENDPOINT: &str = "https://translate.googleapis.com/translate_a/single";
@@ -139,47 +137,13 @@ impl TranslationBackend for FreeGoogleBackend {
 }
 
 fn google_request(endpoint: &str, config: &str) -> Result<(Vec<u8>, [u8; 3]), &'static str> {
-    // Send credentials and text through stdin so neither appears in process arguments.
-    let mut curl = Command::new("curl")
-        .args([
-            "-q",
-            "--silent",
-            "--max-time",
-            "20",
-            "--max-filesize",
-            "1048576",
-            "--write-out",
-            "%{http_code}",
-            "--config",
-            "-",
-        ])
-        .arg(endpoint)
-        .stdin(Stdio::piped())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|_| "Could not start curl. Check that it is installed.")?;
-    let request = curl
-        .stdin
-        .take()
-        .expect("curl stdin is piped")
-        .write_all(config.as_bytes());
-    let output = curl
-        .wait_with_output()
-        .map_err(|_| "Could not read the Google response.")?;
-    if output.status.code() == Some(28) {
-        return Err("The Google translation request timed out.");
-    }
-    if !output.status.success() || request.is_err() {
-        return Err("Could not reach Google Translate.");
-    }
-    let mut body = output.stdout;
-    let status_offset = body.len().saturating_sub(3);
-    let status = body[status_offset..]
-        .try_into()
-        .map_err(|_| "Google returned an invalid response.")?;
-    body.truncate(status_offset);
-    Ok((body, status))
+    http::request(endpoint, config).map_err(|error| match error {
+        RequestError::Start => "Could not start curl. Check that it is installed.",
+        RequestError::Read => "Could not read the Google response.",
+        RequestError::Timeout => "The Google translation request timed out.",
+        RequestError::Connection => "Could not reach Google Translate.",
+        RequestError::InvalidResponse => "Google returned an invalid response.",
+    })
 }
 
 fn valid_google_key(key: &str) -> bool {

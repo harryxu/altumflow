@@ -401,36 +401,7 @@ impl Render for GooglePanel {
         let mode = settings.mode;
         let open = self.mode_menu_open;
         let toggle = activate(
-            div()
-                .id("google-enabled")
-                .role(gpui::accesskit::Role::Switch)
-                .aria_label("Enable Google Translate")
-                .aria_toggled(if enabled {
-                    gpui::accesskit::Toggled::True
-                } else {
-                    gpui::accesskit::Toggled::False
-                })
-                .tab_index(0)
-                .cursor(CursorStyle::PointingHand)
-                .h(px(32.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded(px(6.))
-                .focus_visible(move |style| style.bg(color.selection))
-                .child(if enabled { "On" } else { "Off" })
-                .child(
-                    div()
-                        .w(px(36.))
-                        .h(px(20.))
-                        .rounded_full()
-                        .p(px(3.))
-                        .flex()
-                        .items_center()
-                        .bg(if enabled { color.accent } else { color.muted })
-                        .when(enabled, |track| track.justify_end())
-                        .child(div().size(px(14.)).rounded_full().bg(color.base)),
-                ),
+            super::provider_switch("google-enabled", "Enable Google Translate", enabled, color),
             cx.listener(move |view, _: &(), _, cx| {
                 view.credentials.update(cx, |settings, cx| {
                     settings.set_preferences(!settings.enabled, settings.mode, cx);

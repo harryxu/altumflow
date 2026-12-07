@@ -44,6 +44,10 @@ Select **Google Translate** in the Settings sidebar. Turn off **Enable Google Tr
 
 Both modes require `curl`.
 
+### Bing Translator
+
+Select **Bing Translator** in the Settings sidebar and turn on **Enable Bing Translator**. Bing is off by default. It uses the Bing Translator web endpoint through `curl` and requires no API key.
+
 | Action | Shortcut |
 | --- | --- |
 | Close the popup | `Esc` |

@@ -13,6 +13,13 @@ cat >"$fixture/bin/curl" <<'SCRIPT'
 #!/bin/bash
 request="$(cat)"
 case "${*: -1}" in
+    https://www.bing.com/translator)
+        printf '%s\n%s' '<div data-iid="translator.1"></div><script>var c={IG:"fixture"}; var params_AbusePreventionHelper=[12345,"fixture-token",3600000];</script>' 'https://www.bing.com/translator200'
+        ;;
+    https://www.bing.com/ttranslatev3\?*)
+        printf 'bing\n' >>"$ALTUMFLOW_TEST_DIR/requests"
+        printf '%s' '[{"translations":[{"text":"Bing fixture result"}]}]200'
+        ;;
     */translate_a/single)
         printf 'free\n' >>"$ALTUMFLOW_TEST_DIR/requests"
         printf '%s' '[[["Confirmed free result","source text"]],null,"en"]200'
@@ -109,7 +116,7 @@ if screen_text "$popup" | rg -qi 'Google Translate|Microsoft Translator'; then
 fi
 
 screen_text "$popup" | rg -qi 'No translation providers are configured'
-click_window "$popup" 68 282
+click_window "$popup" "$(( $(jq .rect.width <<<"$popup") - 54 ))" 18
 settings="$(await_window "$popup_id.Settings")"
 test "$(jq .id <<<"$settings")" != "$(jq .id <<<"$popup")"
 test -n "$(window "$popup_id")"
@@ -306,6 +313,26 @@ for ((i=0; i<20; i++)); do
 done
 rg -qi 'Updated cloud result' <<<"$rendered"
 test "$(cat "$fixture/requests")" = $'cloud\nfree\ncloud\ncloud'
+
+# Bing can be enabled in Settings and translate the submitted text without credentials.
+swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
+click_window "$settings" 65 141
+sleep .2
+screen_text "$settings" | rg -qi 'Enable Bing Translator'
+click_window "$settings" 596 122
+jq -e '.enabled == true' "$fixture/config/altumflow/bing.json" >/dev/null
+swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
+swaymsg "[con_id=$(jq .id <<<"$popup")] resize set width 520 px height 560 px" >/dev/null
+sleep .2
+popup="$(await_window "$popup_id")"
+for ((i=0; i<20; i++)); do
+    rendered="$(screen_text "$popup")"
+    if rg -qi 'Bing fixture result' <<<"$rendered"; then break; fi
+    sleep .1
+done
+rg -qi 'Bing Translator' <<<"$rendered"
+rg -qi 'Bing fixture result' <<<"$rendered"
+test "$(tail -n 1 "$fixture/requests")" = bing
 
 read -r x y < <(jq -r '.rect | "\(.x + .width - 26) \(.y + 18)"' <<<"$popup")
 click "$x" "$y"
