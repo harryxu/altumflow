@@ -123,7 +123,6 @@ pub fn prepare_popup(_auto_dismiss: bool) -> Result<()> {
 #[derive(Clone, Copy)]
 pub enum Command {
     Activate,
-    Demo,
     Quit,
 }
 
@@ -131,7 +130,6 @@ impl Command {
     fn byte(self) -> u8 {
         match self {
             Self::Activate => b'a',
-            Self::Demo => b'd',
             Self::Quit => b'q',
         }
     }
@@ -203,7 +201,6 @@ impl Instance {
                     }
                     let command = match byte[0] {
                         b'a' => Command::Activate,
-                        b'd' => Command::Demo,
                         b'q' => Command::Quit,
                         _ => continue,
                     };

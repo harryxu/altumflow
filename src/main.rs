@@ -1,5 +1,6 @@
 mod desktop;
 mod popup;
+mod settings;
 mod source_input;
 mod translation;
 
@@ -7,8 +8,9 @@ use std::{cell::Cell, env, rc::Rc, time::Instant};
 
 use anyhow::{Context as _, Result, bail};
 use desktop::{Command, Instance};
-use gpui::{QuitMode, SharedString, WindowHandle, px, size};
+use gpui::{AppContext as _, QuitMode, SharedString, WindowHandle, px, size};
 use popup::{Popup, PopupPreferences};
+use settings::ProviderSettings;
 
 fn main() -> Result<()> {
     let mut arguments = env::args().skip(1);
@@ -16,11 +18,10 @@ fn main() -> Result<()> {
     let command = match argument.as_deref() {
         None | Some("serve") => None,
         Some("translate") => Some(Command::Activate),
-        Some("demo") => Some(Command::Demo),
         Some("quit") => Some(Command::Quit),
         Some("--help" | "-h") => {
             println!(
-                "Altumflow desktop prototype\n\nUsage: altumflow [serve | translate | demo | quit]"
+                "Altumflow\n\nUsage: altumflow [serve | translate | quit]"
             );
             return Ok(());
         }
@@ -50,6 +51,8 @@ fn main() -> Result<()> {
                 eprintln!("compositor={}", cx.compositor_name());
             }
             Popup::bind_keys(cx);
+            settings::bind_keys(cx);
+            let settings = cx.new(ProviderSettings::load);
             let auto_dismiss =
                 env::var_os("ALTUMFLOW_KEEP_POPUP_OPEN").as_deref() != Some("1".as_ref());
             let is_hyprland = desktop::is_hyprland();
@@ -69,7 +72,6 @@ fn main() -> Result<()> {
                             .spawn(async { desktop::read_selection() })
                             .await
                             .map_err(|error| SharedString::from(error.to_string())),
-                        Command::Demo => Ok(Some("approval".to_owned())),
                         Command::Quit => {
                             cx.update(|cx| cx.quit());
                             break;
@@ -111,6 +113,7 @@ fn main() -> Result<()> {
                                 source,
                                 dimensions.clone(),
                                 preferences.clone(),
+                                settings.clone(),
                                 started,
                                 auto_dismiss && !is_hyprland,
                                 cx,

@@ -1,14 +1,14 @@
 # Altumflow
 
-Altumflow is a native Wayland tool for translating text selected in another application. The prototype shows simulated results for Google Translate and Microsoft Translator. It uses no cloud credentials and makes no cloud translation requests.
+Altumflow is a native Wayland tool for translating text selected in another application.
 
-## Run the prototype
+## Run Altumflow
 
 Build with a current Rust toolchain on Linux. The Wayland build needs a Vulkan driver, Wayland, libxkbcommon, and Fontconfig.
 
 ```sh
 cargo build --release --locked
-./target/release/altumflow demo
+./target/release/altumflow translate
 ```
 
 `altumflow serve` starts the resident instance. Use a global shortcut to call `altumflow translate`, using the absolute executable path if it is outside your desktop's search path. Altumflow also attempts to register a **Translate selection** action with the Global Shortcuts portal. Use one binding for the action. Set `ALTUMFLOW_NO_PORTAL=1` when starting the instance if you use a command binding and want to skip portal registration.
@@ -29,7 +29,13 @@ hl.window_rule({
 
 On KDE Plasma, an app-specific window rule can set **Initial placement** to **Centered**.
 
-The popup fills the editable source field from the current selection and translates it when available. An empty selection opens a focused field. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The demo defaults to Chinese as the target. Google starts expanded and Microsoft starts collapsed. Enter submits to the expanded providers, and expanding a provider submits the current text to that provider. The language choices and expansion state last for the resident session.
+The popup fills the editable source field from the current selection and translates it when available. An empty selection opens a focused field. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The target defaults to Chinese. The popup shows a result section for each configured provider. Enter submits to the expanded providers, and expanding a provider submits the current text to that provider. The language choices and expansion state last for the resident session.
+
+## Configure Google Translate
+
+Open the popup and click the gear beside the close button. In the separate Settings window, enter an API key from a Google Cloud project with Cloud Translation enabled and save it. Altumflow uses the [Cloud Translation Basic v2 API](https://docs.cloud.google.com/translate/docs/reference/rest/v2/translate) through `curl`, which must be installed.
+
+The system keyring stores the API key when available. If the keyring is unavailable, Altumflow uses the key until the resident instance exits. Choose **Remove API key** to remove Google Translate from the popup.
 
 | Action | Shortcut |
 | --- | --- |

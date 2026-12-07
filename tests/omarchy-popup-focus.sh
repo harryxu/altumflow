@@ -58,7 +58,7 @@ popup_hidden() {
 }
 
 await_condition "The fixture window did not open" fixture_focused
-"${run[@]}" demo >"$runtime/altumflow.log" 2>&1 &
+"${run[@]}" translate >"$runtime/altumflow.log" 2>&1 &
 app_pid=$!
 await_condition "The first popup did not get focus" popup_focused
 first="$(hyprctl repl 'hl.get_active_window().stable_id')"
@@ -75,7 +75,7 @@ else
     fi
 fi
 
-"${run[@]}" demo
+"${run[@]}" translate
 await_condition "The second activation did not focus the popup" popup_focused
 if [[ "$mode" == keep-open ]]; then
     test "$(hyprctl repl 'hl.get_active_window().stable_id')" = "$first"

@@ -8,7 +8,7 @@ display="$WAYLAND_DISPLAY"
 [[ "$display" = /* ]] || display="$XDG_RUNTIME_DIR/$display"
 ln -s "$XDG_RUNTIME_DIR/hypr" "$runtime/hypr"
 run=(env ALTUMFLOW_NO_PORTAL=1 ALTUMFLOW_TRACE=1 "XDG_RUNTIME_DIR=$runtime" "WAYLAND_DISPLAY=$display" "$app")
-"${run[@]}" demo >"$runtime/altumflow.log" 2>&1 &
+"${run[@]}" translate >"$runtime/altumflow.log" 2>&1 &
 pid=$!
 
 cleanup() {
@@ -61,7 +61,7 @@ for ((i=0; i<30; i++)); do
 done
 test -z "$(popup)"
 
-"${run[@]}" demo
+"${run[@]}" translate
 reopened="$(await_popup)"
 echo "Reopened popup: $reopened"
 jq -e '.floating and .size == [420,540]' <<<"$reopened" >/dev/null

@@ -22,6 +22,7 @@ pub struct SourceInput {
     scroll: ScrollHandle,
     reveal_cursor: bool,
     dragging: bool,
+    secret: bool,
     placeholder_color: Hsla,
     accent: Hsla,
     selection_color: Hsla,
@@ -41,10 +42,15 @@ impl SourceInput {
             scroll: ScrollHandle::new(),
             reveal_cursor: false,
             dragging: false,
+            secret: false,
             placeholder_color: gpui::black(),
             accent: gpui::black(),
             selection_color: gpui::black(),
         }
+    }
+
+    pub fn secret(cx: &mut Context<Self>) -> Self {
+        Self { secret: true, ..Self::new(cx) }
     }
 
     pub fn reset(&mut self, text: String, window: &Window, cx: &mut Context<Self>) {
@@ -98,6 +104,13 @@ impl SourceInput {
     }
 
     fn replace_range(&mut self, range: Range<usize>, text: &str) -> usize {
+        let normalized;
+        let text = if self.secret {
+            normalized = text.replace(['\r', '\n'], "");
+            normalized.as_str()
+        } else {
+            text
+        };
         let available = MAX_SOURCE_BYTES - (self.text.len() - range.len());
         let text = &text[..text.floor_char_boundary(text.len().min(available))];
         let mut content = self.text.to_string();
@@ -149,7 +162,7 @@ impl SourceInput {
                     self.anchor = 0;
                     self.move_cursor(self.text.len(), true, window, cx);
                 }
-                "c" | "x" if !selection.is_empty() => {
+                "c" | "x" if !self.secret && !selection.is_empty() => {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         self.text[selection.clone()].to_owned(),
                     ));
@@ -222,7 +235,7 @@ impl SourceInput {
                         self.changed(window, cx);
                     }
                 }
-                "enter" if modifiers.shift => {
+                "enter" if modifiers.shift && !self.secret => {
                     self.replace_range(selection, "\n");
                     self.changed(window, cx);
                 }
@@ -269,7 +282,7 @@ impl EntityInputHandler for SourceInput {
     ) -> Option<String> {
         let range = self.from_utf16(range);
         *actual = Some(self.to_utf16(range.clone()));
-        Some(self.text[range].to_owned())
+        (!self.secret).then(|| self.text[range].to_owned())
     }
 
     fn selected_text_range(
@@ -379,15 +392,18 @@ impl EntityInputHandler for SourceInput {
 impl Render for SourceInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.text.is_empty();
+        let placeholder = if self.secret { "Enter Google Cloud API key" } else { "Enter source text" };
         let mut text = StyledText::new(if empty {
-            "Enter source text".into()
+            placeholder.into()
+        } else if self.secret {
+            "*".repeat(self.text.len()).into()
         } else {
             self.text.clone()
         });
         let selection = self.selection();
         if empty {
             text = text.with_highlights([(
-                0.."Enter source text".len(),
+                0..placeholder.len(),
                 HighlightStyle {
                     color: Some(self.placeholder_color),
                     ..Default::default()
@@ -414,17 +430,18 @@ impl Render for SourceInput {
                 },
             )]);
         }
+        let height = px(if self.secret { 30. } else { 84. });
         let entity = cx.entity();
         let layout = text.layout().clone();
         div()
             .id("source-input")
-            .key_context("SourceInput")
+            .key_context(if self.secret { "SecretInput" } else { "SourceInput" })
             .track_focus(&self.focus)
-            .role(gpui::accesskit::Role::MultilineTextInput)
-            .aria_label("Source text")
+            .role(if self.secret { gpui::accesskit::Role::TextInput } else { gpui::accesskit::Role::MultilineTextInput })
+            .aria_label(if self.secret { "Google Cloud API key" } else { "Source text" })
             .relative()
             .w_full()
-            .h(px(84.))
+            .h(height)
             .px(px(2.))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
@@ -458,7 +475,7 @@ impl Render for SourceInput {
                 MouseButton::Left,
                 cx.listener(|input, _, _, _| input.dragging = false),
             )
-            .child(div().w_full().min_h(px(84.)).child(text))
+            .child(div().w_full().min_h(height).child(text))
             .child(
                 canvas(
                     |_, _, _| (),

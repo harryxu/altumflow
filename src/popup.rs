@@ -10,8 +10,9 @@ use gpui::{
 
 use crate::{
     desktop::APP_ID,
+    settings::{ProviderSettings, ProvidersChanged},
     source_input::{SourceChanged, SourceInput},
-    translation::{Language, PreviewBackend, Provider, TranslationBackend},
+    translation::{GoogleBackend, Language, Provider, TranslationBackend},
 };
 
 actions!(
@@ -31,7 +32,7 @@ pub type PopupSize = Rc<Cell<Size<Pixels>>>;
 pub struct PopupPreferences {
     source: Option<Language>,
     target: Language,
-    expanded: [bool; 2],
+    expanded: [bool; Provider::ALL.len()],
 }
 
 impl Default for PopupPreferences {
@@ -39,7 +40,7 @@ impl Default for PopupPreferences {
         Self {
             source: None,
             target: Language::Chinese,
-            expanded: [true, false],
+            expanded: [true; Provider::ALL.len()],
         }
     }
 }
@@ -56,15 +57,17 @@ enum ProviderResult {
     Empty,
     Loading(Task<()>),
     Ready(SharedString),
+    Failed(&'static str),
 }
 
 pub struct Popup {
     source: Entity<SourceInput>,
     preferences: Rc<Cell<PopupPreferences>>,
-    results: [ProviderResult; 2],
+    settings: Entity<ProviderSettings>,
+    results: [ProviderResult; Provider::ALL.len()],
     menu: Option<LanguageMenu>,
     menu_focus: [FocusHandle; 2],
-    provider_focus: [FocusHandle; 2],
+    provider_focus: [FocusHandle; Provider::ALL.len()],
     capture_error: Option<SharedString>,
     first_render: Option<Instant>,
 }
@@ -85,6 +88,7 @@ impl Popup {
         source: Result<Option<String>, SharedString>,
         dimensions: PopupSize,
         preferences: Rc<Cell<PopupPreferences>>,
+        settings: Entity<ProviderSettings>,
         started: Instant,
         dismiss_on_focus_loss: bool,
         cx: &mut App,
@@ -120,6 +124,9 @@ impl Popup {
                         cx.notify();
                     })
                     .detach();
+                    cx.subscribe(&settings, |popup: &mut Self, _, _: &ProvidersChanged, cx| {
+                        popup.translate_expanded(cx);
+                    }).detach();
                     cx.observe_window_bounds(window, move |_, window, _| {
                         dimensions.set(window.viewport_size());
                     })
@@ -127,10 +134,10 @@ impl Popup {
                     cx.observe_window_appearance(window, sync_colors).detach();
                     if dismiss_on_focus_loss {
                         let mut has_focused = window.is_window_active();
-                        cx.observe_window_activation(window, move |_, window, _| {
+                        cx.observe_window_activation(window, move |popup: &mut Self, window, cx| {
                             if window.is_window_active() {
                                 has_focused = true;
-                            } else if has_focused {
+                            } else if has_focused && !popup.settings.read(cx).window_is_open() {
                                 window.remove_window();
                             }
                         })
@@ -139,6 +146,7 @@ impl Popup {
                     let mut popup = Self {
                         source: input,
                         preferences,
+                        settings,
                         results: Default::default(),
                         menu: None,
                         menu_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -195,24 +203,37 @@ impl Popup {
         cx.notify();
     }
 
+    fn provider_key<'a>(&self, provider: Provider, cx: &'a App) -> Option<&'a String> {
+        match provider {
+            Provider::Google => self.settings.read(cx).google_key.as_ref(),
+        }
+    }
+
     fn translate(&mut self, provider: Provider, cx: &mut Context<Self>) {
         let input = self.source.read(cx);
         if input.text.trim().is_empty() || input.is_composing() {
             return;
         }
 
-        if std::env::var_os("ALTUMFLOW_TRACE").is_some() {
-            eprintln!("preview-request={}", provider.name());
-        }
+        let Some(key) = self.provider_key(provider, cx).cloned() else {
+            return;
+        };
         let text = input.text.clone();
         let preferences = self.preferences.get();
+        let request = cx.background_spawn(async move {
+            match provider {
+                Provider::Google => GoogleBackend::new(key)
+                    .translate(text.trim(), preferences.source, preferences.target),
+            }
+        });
         self.results[provider.index()] =
             ProviderResult::Loading(cx.spawn(async move |popup, cx| {
-                let translated = PreviewBackend(provider)
-                    .translate(text.trim(), preferences.source, preferences.target)
-                    .await;
+                let result = match request.await {
+                    Ok(translated) => ProviderResult::Ready(translated.text.into()),
+                    Err(message) => ProviderResult::Failed(message),
+                };
                 let _ = popup.update(cx, |popup, cx| {
-                    popup.results[provider.index()] = ProviderResult::Ready(translated.text.into());
+                    popup.results[provider.index()] = result;
                     cx.notify();
                 });
             }));
@@ -421,6 +442,7 @@ impl Popup {
         if expanded {
             let (result, can_copy) = match &self.results[index] {
                 ProviderResult::Ready(text) => (text.clone(), true),
+                ProviderResult::Failed(message) => ((*message).into(), false),
                 ProviderResult::Loading(task) => {
                     // The owned task keeps the request alive until it completes or is replaced.
                     let _pending = task;
@@ -543,7 +565,9 @@ impl Popup {
                     .child(source)
                     .child(languages)
                     .children(
-                        Provider::ALL.map(|provider| self.provider_card(provider, color, cx)),
+                        Provider::ALL.into_iter()
+                            .filter(|&provider| self.provider_key(provider, cx).is_some())
+                            .map(|provider| self.provider_card(provider, color, cx)),
                     ),
             );
         let header = div()
@@ -553,25 +577,23 @@ impl Popup {
             .h(px(36.))
             .px(px(13.))
             .gap(px(9.))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
             .child(
                 div()
+                    .h_full()
+                    .flex_1()
+                    .flex()
+                    .items_center()
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
                     .child("Altumflow"),
             )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(color.muted)
-                    .child("Preview"),
-            )
-            .child(div().flex_1())
-            .child(
-                control("close", "Close", color)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, window, _| window.remove_window()),
-            );
+            .child(icon_button("settings", "Settings", Icon::Settings, color,
+                cx.listener(|popup, _: &(), _, cx| ProviderSettings::open(popup.settings.clone(), cx)),
+            ))
+            .child(icon_button("close", "Close", Icon::Close, color,
+                |_, window, _| window.remove_window(),
+            ));
         div()
             .id("translation-popup")
             .relative()
@@ -638,7 +660,7 @@ impl Popup {
     }
 }
 
-fn activate(
+pub(crate) fn activate(
     button: gpui::Stateful<gpui::Div>,
     action: impl Fn(&(), &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
@@ -657,7 +679,7 @@ fn activate(
         })
 }
 
-fn control(
+pub(crate) fn control(
     id: impl Into<gpui::ElementId>,
     label: &'static str,
     color: Colors,
@@ -673,6 +695,31 @@ fn control(
         .hover(move |style| style.bg(color.hover))
         .focus_visible(move |style| style.bg(color.hover))
         .child(label)
+}
+
+pub(crate) fn icon_button(
+    id: &'static str,
+    label: &'static str,
+    glyph: Icon,
+    color: Colors,
+    action: impl Fn(&(), &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    activate(
+        div()
+            .id(id)
+            .role(gpui::accesskit::Role::Button)
+            .aria_label(label)
+            .size(px(26.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .tab_index(0)
+            .hover(move |style| style.bg(color.hover))
+            .focus_visible(move |style| style.bg(color.hover))
+            .child(icon(glyph, color.text)),
+        action,
+    )
 }
 
 fn copy_button(
@@ -708,7 +755,9 @@ fn copy_button(
 }
 
 #[derive(Clone, Copy)]
-enum Icon {
+pub(crate) enum Icon {
+    Close,
+    Settings,
     Copy,
     Chevron,
     ChevronRight,
@@ -723,6 +772,27 @@ fn icon(icon: Icon, color: Hsla) -> impl IntoElement {
             let offset = |x, y| origin + point(px(x), px(y));
             let mut path = PathBuilder::stroke(px(1.35));
             match icon {
+                Icon::Close => {
+                    path.move_to(offset(3.5, 3.5));
+                    path.line_to(offset(11.5, 11.5));
+                    path.move_to(offset(11.5, 3.5));
+                    path.line_to(offset(3.5, 11.5));
+                }
+                Icon::Settings => {
+                    for index in 0..32 {
+                        let angle = index as f32 * std::f32::consts::TAU / 32.;
+                        let radius = if index % 4 < 2 { 6.5 } else { 5. };
+                        let vertex = offset(7.5 + radius * angle.cos(), 7.5 + radius * angle.sin());
+                        if index == 0 { path.move_to(vertex); } else { path.line_to(vertex); }
+                    }
+                    path.close();
+                    path.move_to(offset(9.5, 7.5));
+                    for index in 1..12 {
+                        let angle = index as f32 * std::f32::consts::TAU / 12.;
+                        path.line_to(offset(7.5 + 2. * angle.cos(), 7.5 + 2. * angle.sin()));
+                    }
+                    path.close();
+                }
                 Icon::Copy => {
                     path.move_to(offset(5., 5.));
                     path.line_to(offset(5., 2.));
@@ -763,19 +833,19 @@ fn icon(icon: Icon, color: Hsla) -> impl IntoElement {
 }
 
 #[derive(Clone, Copy)]
-struct Colors {
-    base: Hsla,
-    panel: Hsla,
-    text: Hsla,
-    muted: Hsla,
-    separator: Hsla,
+pub(crate) struct Colors {
+    pub(crate) base: Hsla,
+    pub(crate) panel: Hsla,
+    pub(crate) text: Hsla,
+    pub(crate) muted: Hsla,
+    pub(crate) separator: Hsla,
     hover: Hsla,
-    accent: Hsla,
-    selection: Hsla,
+    pub(crate) accent: Hsla,
+    pub(crate) selection: Hsla,
 }
 
 impl Colors {
-    fn for_appearance(appearance: WindowAppearance) -> Self {
+    pub(crate) fn for_appearance(appearance: WindowAppearance) -> Self {
         if matches!(
             appearance,
             WindowAppearance::Dark | WindowAppearance::VibrantDark
