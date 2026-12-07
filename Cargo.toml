@@ -1,0 +1,17 @@
+[package]
+name = "altumflow"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
+async-channel = "2"
+futures-lite = "2"
+futures-timer = "3"
+# GPUI 0.2.2 on crates.io exits when the last Wayland window closes.
+gpui = { git = "https://github.com/zed-industries/zed.git", rev = "344bcda06a42124147911e689684d48a8853ef6b", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "344bcda06a42124147911e689684d48a8853ef6b", default-features = false, features = ["wayland"] }
+rustix = { version = "1", features = ["event"] }
+wl-clipboard-rs = "0.9"
