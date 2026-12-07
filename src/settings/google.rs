@@ -10,7 +10,6 @@ use gpui::{
         input::{Input, InputEvent, InputState},
         select::{Select, SelectEvent, SelectState},
         separator::Separator,
-        switch::Switch,
     },
     div,
     prelude::*,
@@ -139,6 +138,10 @@ impl GoogleSettings {
                 .map(|backend| backend as Arc<dyn TranslationBackend>),
             Mode::Free => Some(Arc::new(FreeGoogleBackend::new())),
         }
+    }
+
+    pub(super) fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.set_preferences(enabled, self.mode, cx);
     }
 
     fn set_preferences(&mut self, enabled: bool, mode: Mode, cx: &mut Context<Self>) {
@@ -413,7 +416,6 @@ impl Render for GooglePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let settings = self.credentials.read(cx);
-        let enabled = settings.enabled;
         let mode = settings.mode;
         div()
             .id("google-settings")
@@ -421,28 +423,6 @@ impl Render for GooglePanel {
             .flex_col()
             .gap(px(16.))
             .child(super::heading(Provider::Google.name()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Enable Google Translate"),
-                    )
-                    .child(
-                        Switch::new("google-enabled")
-                            .checked(enabled)
-                            .accessibility_label("Enable Google Translate")
-                            .on_change(cx.listener(|view, enabled: &bool, _, cx| {
-                                view.credentials.update(cx, |settings, cx| {
-                                    settings.set_preferences(*enabled, settings.mode, cx);
-                                });
-                            })),
-                    ),
-            )
             .child(
                 div()
                     .flex()

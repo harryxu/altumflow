@@ -8,12 +8,13 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight,
     KeyBinding, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
-    base::Selectable,
     component::{
-        ActiveTheme, IconName, Sizable, TitleBar,
+        IconName, Sizable, TitleBar,
         button::{Button, ButtonVariants},
         label::Label,
         scroll::ScrollableElement,
+        sidebar::{Sidebar, SidebarCollapsible, SidebarMenu, SidebarMenuItem},
+        switch::Switch,
     },
     div,
     prelude::*,
@@ -117,7 +118,7 @@ impl AppSettings {
             return;
         }
         state.opening.set(true);
-        let bounds = Bounds::centered(None, size(px(640.), px(540.)), cx);
+        let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
         let window_state = state.clone();
         let open = gpui::open_window(
             WindowOptions {
@@ -139,13 +140,16 @@ impl AppSettings {
                 let bing = settings.bing.clone();
                 cx.new(|cx| {
                     follow_system_appearance(window, cx);
-                    let google = cx.new(|cx| GooglePanel::new(credentials, window, cx));
-                    let focus = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
-                    focus[Section::General as usize].focus(window, cx);
+                    let google = cx.new(|cx| GooglePanel::new(credentials.clone(), window, cx));
+                    cx.observe(&credentials, |_, _, cx| cx.notify()).detach();
+                    cx.observe(&bing, |_, _, cx| cx.notify()).detach();
+                    let focus_handle = cx.focus_handle();
+                    focus_handle.focus(window, cx);
                     SettingsWindow {
                         selected: Section::General,
-                        focus,
+                        focus_handle,
                         general,
+                        google_settings: credentials,
                         google,
                         bing,
                         window_state,
@@ -168,26 +172,23 @@ impl AppSettings {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     General,
-    Google,
-    Bing,
+    Provider(Provider),
 }
 
 impl Section {
-    const ALL: [Self; 3] = [Self::General, Self::Google, Self::Bing];
-
-    fn name(self) -> &'static str {
+    fn id(self) -> usize {
         match self {
-            Self::General => "General",
-            Self::Google => Provider::Google.name(),
-            Self::Bing => Provider::Bing.name(),
+            Self::General => 0,
+            Self::Provider(provider) => 1 + provider.index(),
         }
     }
 }
 
 struct SettingsWindow {
     selected: Section,
-    focus: [FocusHandle; Section::ALL.len()],
+    focus_handle: FocusHandle,
     general: Entity<GeneralSettings>,
+    google_settings: Entity<GoogleSettings>,
     google: Entity<GooglePanel>,
     bing: Entity<BingSettings>,
     window_state: Rc<WindowState>,
@@ -200,8 +201,7 @@ impl Drop for SettingsWindow {
 }
 
 impl SettingsWindow {
-    fn select(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus[section as usize].focus(window, cx);
+    fn select(&mut self, section: Section, cx: &mut Context<Self>) {
         self.selected = section;
         cx.notify();
     }
@@ -209,60 +209,87 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let sidebar = div()
-            .id("settings-categories")
-            .w(px(152.))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .p(px(10.))
-            .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.border)
-            .role(gpui::accesskit::Role::Navigation)
-            .aria_label("Settings categories")
-            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                let count = Section::ALL.len();
-                let index = view.selected as usize;
-                let next = match event.keystroke.key.as_str() {
-                    "up" => (index + count - 1) % count,
-                    "down" => (index + 1) % count,
-                    _ => return,
-                };
-                cx.stop_propagation();
-                view.select(Section::ALL[next], window, cx);
-            }))
-            .children(Section::ALL.map(|section| {
-                let selected = self.selected == section;
-                Button::new(("settings-section", section as usize))
-                    .accessibility_label(section.name())
-                    .child(div().w_full().text_left().child(section.name()))
-                    .ghost()
-                    .small()
-                    .selected(selected)
-                    .toggled(selected)
-                    .track_focus(&self.focus[section as usize])
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.select(section, window, cx);
-                    }))
-            }));
+        let sidebar = Sidebar::new("settings-sidebar")
+            .collapsible(SidebarCollapsible::None)
+            .w(px(240.))
+            .child(
+                SidebarMenu::new()
+                    .child(
+                        SidebarMenuItem::new("General")
+                            .id("general")
+                            .icon(IconName::Settings)
+                            .active(self.selected == Section::General)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.select(Section::General, cx);
+                            })),
+                    )
+                    .child(
+                        SidebarMenuItem::new("Translation Providers")
+                            .id("translation-providers")
+                            .icon(IconName::Globe)
+                            .default_open(true)
+                            .click_to_toggle(true)
+                            .children(Provider::ALL.map(|provider| {
+                                let enabled = match provider {
+                                    Provider::Google => self.google_settings.read(cx).is_enabled(),
+                                    Provider::Bing => self.bing.read(cx).is_enabled(),
+                                };
+                                let google_settings = self.google_settings.clone();
+                                let bing = self.bing.clone();
+                                SidebarMenuItem::new(provider.name())
+                                    .id(("provider", provider.index()))
+                                    .active(self.selected == Section::Provider(provider))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.select(Section::Provider(provider), cx);
+                                    }))
+                                    .suffix(move |_, _| {
+                                        let google_settings = google_settings.clone();
+                                        let bing = bing.clone();
+                                        Switch::new(("provider-enabled", provider.index()))
+                                            .small()
+                                            .checked(enabled)
+                                            .accessibility_label(format!(
+                                                "Enable {}",
+                                                provider.name()
+                                            ))
+                                            .on_change(move |enabled, _, cx| {
+                                                cx.stop_propagation();
+                                                match provider {
+                                                    Provider::Google => {
+                                                        google_settings.update(
+                                                            cx,
+                                                            |settings, cx| {
+                                                                settings.set_enabled(*enabled, cx);
+                                                            },
+                                                        );
+                                                    }
+                                                    Provider::Bing => {
+                                                        bing.update(cx, |settings, cx| {
+                                                            settings.set_enabled(*enabled, cx);
+                                                        });
+                                                    }
+                                                }
+                                            })
+                                    })
+                            })),
+                    ),
+            );
         let content = div()
-            .id(("settings-page", self.selected as usize))
+            .id(("settings-page", self.selected.id()))
             .flex_1()
             .min_w(px(0.))
             .p(px(24.))
             .child(match self.selected {
                 Section::General => self.general.clone().into_any_element(),
-                Section::Google => self.google.clone().into_any_element(),
-                Section::Bing => self.bing.clone().into_any_element(),
+                Section::Provider(Provider::Google) => self.google.clone().into_any_element(),
+                Section::Provider(Provider::Bing) => self.bing.clone().into_any_element(),
             })
             .overflow_y_scrollbar();
 
         div()
             .id("settings")
             .key_context("Settings")
+            .track_focus(&self.focus_handle)
             .size_full()
             .flex()
             .flex_col()
