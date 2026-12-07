@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, FontWeight, KeyBinding, MouseButton, Window,
@@ -9,7 +9,7 @@ use gpui::{
 use crate::{
     popup::{Colors, Icon, activate, control, icon_button},
     source_input::SourceInput,
-    translation::valid_google_key,
+    translation::{Provider, TranslationBackend, google::GoogleBackend},
 };
 
 const SETTINGS_ID: &str = "io.github.harryxu.Altumflow.Settings";
@@ -26,12 +26,12 @@ struct SettingsWindow {
     handle: Cell<Option<WindowHandle<Settings>>>,
 }
 
-pub struct ProvidersChanged;
+pub struct ProviderChanged(pub Provider);
 
-impl EventEmitter<ProvidersChanged> for ProviderSettings {}
+impl EventEmitter<ProviderChanged> for ProviderSettings {}
 
 pub struct ProviderSettings {
-    pub google_key: Option<String>,
+    google: Option<Arc<GoogleBackend>>,
     key_is_persistent: bool,
     busy: bool,
     status: Option<&'static str>,
@@ -42,26 +42,36 @@ impl ProviderSettings {
     pub fn load(cx: &mut Context<Self>) -> Self {
         let read = cx.read_credentials(GOOGLE_CREDENTIAL);
         cx.spawn(async move |settings, cx| {
-            let key = read
+            let backend = read
                 .await
                 .ok()
                 .flatten()
                 .and_then(|(_, password)| String::from_utf8(password).ok())
-                .filter(|key| valid_google_key(key));
+                .and_then(GoogleBackend::new)
+                .map(Arc::new);
             let _ = settings.update(cx, |settings, cx| {
-                settings.key_is_persistent = key.is_some();
-                settings.replace_key(key, cx);
+                settings.key_is_persistent = backend.is_some();
+                settings.replace_google(backend, cx);
                 settings.busy = false;
                 cx.notify();
             });
         })
         .detach();
         Self {
-            google_key: None,
+            google: None,
             key_is_persistent: false,
             busy: true,
             status: None,
             window: Rc::default(),
+        }
+    }
+
+    pub fn backend(&self, provider: Provider) -> Option<Arc<dyn TranslationBackend>> {
+        match provider {
+            Provider::Google => self
+                .google
+                .clone()
+                .map(|backend| backend as Arc<dyn TranslationBackend>),
         }
     }
 
@@ -100,7 +110,11 @@ impl ProviderSettings {
                 cx.new(|cx| {
                     let color = Colors::for_appearance(window.appearance());
                     let key_input = cx.new(|cx| {
-                        let mut input = SourceInput::secret(cx);
+                        let mut input = SourceInput::secret(
+                            "Google Cloud API key",
+                            "Enter Google Cloud API key",
+                            cx,
+                        );
                         input.set_colors(color.muted, color.accent, color.selection);
                         input
                     });
@@ -133,29 +147,29 @@ impl ProviderSettings {
         .detach();
     }
 
-    fn replace_key(&mut self, key: Option<String>, cx: &mut Context<Self>) {
-        if self.google_key != key {
-            self.google_key = key;
-            cx.emit(ProvidersChanged);
+    fn replace_google(&mut self, backend: Option<Arc<GoogleBackend>>, cx: &mut Context<Self>) {
+        if self.google != backend {
+            self.google = backend;
+            cx.emit(ProviderChanged(Provider::Google));
         }
     }
 
-    fn save(&mut self, key: String, cx: &mut Context<Self>) {
+    fn save(&mut self, key: String, cx: &mut Context<Self>) -> bool {
         if self.busy {
-            return;
+            return false;
         }
-        if !valid_google_key(&key) {
+        let Some(backend) = GoogleBackend::new(key).map(Arc::new) else {
             self.status = Some("Enter a valid Google Cloud API key.");
             cx.notify();
-            return;
-        }
+            return false;
+        };
         self.busy = true;
         self.status = None;
-        let write = cx.write_credentials(GOOGLE_CREDENTIAL, "google-cloud", key.as_bytes());
+        let write = cx.write_credentials(GOOGLE_CREDENTIAL, "google-cloud", backend.api_key());
         cx.spawn(async move |settings, cx| {
             let stored = write.await.is_ok();
             let _ = settings.update(cx, |settings, cx| {
-                settings.replace_key(Some(key), cx);
+                settings.replace_google(Some(backend), cx);
                 settings.key_is_persistent |= stored;
                 settings.busy = false;
                 settings.status = Some(if stored {
@@ -168,14 +182,15 @@ impl ProviderSettings {
         })
         .detach();
         cx.notify();
+        true
     }
 
     fn remove(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.google_key.is_none() {
+        if self.busy || self.google.is_none() {
             return;
         }
         if !self.key_is_persistent {
-            self.replace_key(None, cx);
+            self.replace_google(None, cx);
             self.status = Some("API key removed.");
             cx.notify();
             return;
@@ -186,7 +201,7 @@ impl ProviderSettings {
             let removed = delete.await.is_ok();
             let _ = settings.update(cx, |settings, cx| {
                 if removed {
-                    settings.replace_key(None, cx);
+                    settings.replace_google(None, cx);
                     settings.key_is_persistent = false;
                 }
                 settings.busy = false;
@@ -231,10 +246,10 @@ impl Settings {
             return;
         }
         let key = input.text.trim().to_owned();
-        let valid = valid_google_key(&key);
-        self.settings
-            .update(cx, |settings, cx| settings.save(key, cx));
-        if valid {
+        if self
+            .settings
+            .update(cx, |settings, cx| settings.save(key, cx))
+        {
             self.key_input
                 .update(cx, |input, cx| input.reset(String::new(), window, cx));
         }
@@ -249,7 +264,7 @@ impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let color = Colors::for_appearance(cx.window_appearance());
         let settings = self.settings.read(cx);
-        let configured = settings.google_key.is_some();
+        let configured = settings.google.is_some();
         let busy = settings.busy;
         let status = if busy {
             "Working…"
@@ -315,7 +330,7 @@ impl Render for Settings {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Translation providers"),
                     )
-                    .child(div().text_size(px(15.)).child("Google Translate"))
+                    .child(div().text_size(px(15.)).child(Provider::Google.name()))
                     .child(
                         div()
                             .bg(color.panel)

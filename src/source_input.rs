@@ -23,6 +23,8 @@ pub struct SourceInput {
     reveal_cursor: bool,
     dragging: bool,
     secret: bool,
+    label: &'static str,
+    placeholder: &'static str,
     placeholder_color: Hsla,
     accent: Hsla,
     selection_color: Hsla,
@@ -43,14 +45,21 @@ impl SourceInput {
             reveal_cursor: false,
             dragging: false,
             secret: false,
+            label: "Source text",
+            placeholder: "Enter source text",
             placeholder_color: gpui::black(),
             accent: gpui::black(),
             selection_color: gpui::black(),
         }
     }
 
-    pub fn secret(cx: &mut Context<Self>) -> Self {
-        Self { secret: true, ..Self::new(cx) }
+    pub fn secret(label: &'static str, placeholder: &'static str, cx: &mut Context<Self>) -> Self {
+        Self {
+            secret: true,
+            label,
+            placeholder,
+            ..Self::new(cx)
+        }
     }
 
     pub fn reset(&mut self, text: String, window: &Window, cx: &mut Context<Self>) {
@@ -392,9 +401,8 @@ impl EntityInputHandler for SourceInput {
 impl Render for SourceInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.text.is_empty();
-        let placeholder = if self.secret { "Enter Google Cloud API key" } else { "Enter source text" };
         let mut text = StyledText::new(if empty {
-            placeholder.into()
+            self.placeholder.into()
         } else if self.secret {
             "*".repeat(self.text.len()).into()
         } else {
@@ -403,7 +411,7 @@ impl Render for SourceInput {
         let selection = self.selection();
         if empty {
             text = text.with_highlights([(
-                0..placeholder.len(),
+                0..self.placeholder.len(),
                 HighlightStyle {
                     color: Some(self.placeholder_color),
                     ..Default::default()
@@ -438,7 +446,7 @@ impl Render for SourceInput {
             .key_context(if self.secret { "SecretInput" } else { "SourceInput" })
             .track_focus(&self.focus)
             .role(if self.secret { gpui::accesskit::Role::TextInput } else { gpui::accesskit::Role::MultilineTextInput })
-            .aria_label(if self.secret { "Google Cloud API key" } else { "Source text" })
+            .aria_label(self.label)
             .relative()
             .w_full()
             .h(height)

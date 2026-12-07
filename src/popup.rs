@@ -10,9 +10,9 @@ use gpui::{
 
 use crate::{
     desktop::APP_ID,
-    settings::{ProviderSettings, ProvidersChanged},
+    settings::{ProviderChanged, ProviderSettings},
     source_input::{SourceChanged, SourceInput},
-    translation::{GoogleBackend, Language, Provider, TranslationBackend},
+    translation::{Language, Provider},
 };
 
 actions!(
@@ -124,9 +124,18 @@ impl Popup {
                         cx.notify();
                     })
                     .detach();
-                    cx.subscribe(&settings, |popup: &mut Self, _, _: &ProvidersChanged, cx| {
-                        popup.translate_expanded(cx);
-                    }).detach();
+                    cx.subscribe(
+                        &settings,
+                        |popup: &mut Self, _, event: &ProviderChanged, cx| {
+                            let provider = event.0;
+                            popup.results[provider.index()] = ProviderResult::Empty;
+                            if popup.preferences.get().expanded[provider.index()] {
+                                popup.translate(provider, cx);
+                            }
+                            cx.notify();
+                        },
+                    )
+                    .detach();
                     cx.observe_window_bounds(window, move |_, window, _| {
                         dimensions.set(window.viewport_size());
                     })
@@ -203,28 +212,19 @@ impl Popup {
         cx.notify();
     }
 
-    fn provider_key<'a>(&self, provider: Provider, cx: &'a App) -> Option<&'a String> {
-        match provider {
-            Provider::Google => self.settings.read(cx).google_key.as_ref(),
-        }
-    }
-
     fn translate(&mut self, provider: Provider, cx: &mut Context<Self>) {
         let input = self.source.read(cx);
         if input.text.trim().is_empty() || input.is_composing() {
             return;
         }
 
-        let Some(key) = self.provider_key(provider, cx).cloned() else {
+        let Some(backend) = self.settings.read(cx).backend(provider) else {
             return;
         };
         let text = input.text.clone();
         let preferences = self.preferences.get();
         let request = cx.background_spawn(async move {
-            match provider {
-                Provider::Google => GoogleBackend::new(key)
-                    .translate(text.trim(), preferences.source, preferences.target),
-            }
+            backend.translate(text.trim(), preferences.source, preferences.target)
         });
         self.results[provider.index()] =
             ProviderResult::Loading(cx.spawn(async move |popup, cx| {
@@ -566,7 +566,7 @@ impl Popup {
                     .child(languages)
                     .children(
                         Provider::ALL.into_iter()
-                            .filter(|&provider| self.provider_key(provider, cx).is_some())
+                            .filter(|&provider| self.settings.read(cx).backend(provider).is_some())
                             .map(|provider| self.provider_card(provider, color, cx)),
                     ),
             );
