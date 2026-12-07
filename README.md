@@ -1,6 +1,6 @@
 # Altumflow
 
-Altumflow is a native Wayland tool for translating text selected in another application. This first prototype exercises selection capture and the translation popup with a simulated backend. It uses no cloud credentials and makes no cloud translation requests.
+Altumflow is a native Wayland tool for translating text selected in another application. The prototype shows simulated results for Google Translate and Microsoft Translator. It uses no cloud credentials and makes no cloud translation requests.
 
 ## Run the prototype
 
@@ -29,12 +29,17 @@ hl.window_rule({
 
 On KDE Plasma, an app-specific window rule can set **Initial placement** to **Centered**.
 
+The popup fills the editable source field from the current selection and translates it when available. An empty selection opens a focused field. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The demo defaults to Chinese as the target. Google starts expanded and Microsoft starts collapsed. Enter submits to the expanded providers, and expanding a provider submits the current text to that provider. The language choices and expansion state last for the resident session.
+
 | Action | Shortcut |
 | --- | --- |
 | Close the popup | `Esc` |
-| Paste source text for review | `Ctrl+V` |
-| Translate pasted text | `Ctrl+Enter` |
-| Copy translated text | `Ctrl+Shift+C` |
+| Paste into the source field | `Ctrl+V` |
+| Translate the source field | `Enter` |
+| Insert a line break | `Shift+Enter` |
+| Copy the first available translation | `Ctrl+Shift+C` |
+
+The source field and each completed translation have a Copy button below their text.
 
 `altumflow quit` stops the resident process. Set `ALTUMFLOW_TRACE=1` when starting it to log the time from handling a trigger to starting the popup render. This is a local diagnostic that precedes compositor presentation.
 

@@ -1,5 +1,6 @@
 mod desktop;
 mod popup;
+mod source_input;
 mod translation;
 
 use std::{cell::Cell, env, rc::Rc, time::Instant};
@@ -7,7 +8,7 @@ use std::{cell::Cell, env, rc::Rc, time::Instant};
 use anyhow::{Context as _, Result, bail};
 use desktop::{Command, Instance};
 use gpui::{QuitMode, SharedString, WindowHandle, px, size};
-use popup::Popup;
+use popup::{Popup, PopupPreferences};
 
 fn main() -> Result<()> {
     let mut arguments = env::args().skip(1);
@@ -54,7 +55,8 @@ fn main() -> Result<()> {
             let is_hyprland = desktop::is_hyprland();
             cx.spawn(async move |cx| {
                 let _instance = instance;
-                let dimensions = Rc::new(Cell::new(size(px(520.), px(380.))));
+                let dimensions = Rc::new(Cell::new(size(px(520.), px(508.))));
+                let preferences = Rc::new(Cell::new(PopupPreferences::default()));
                 let mut popup: Option<WindowHandle<Popup>> = None;
                 while let Ok(command) = receiver.recv().await {
                     let started = Instant::now();
@@ -67,9 +69,7 @@ fn main() -> Result<()> {
                             .spawn(async { desktop::read_selection() })
                             .await
                             .map_err(|error| SharedString::from(error.to_string())),
-                        Command::Demo => {
-                            Ok(Some("The window follows the active screen.".to_owned()))
-                        }
+                        Command::Demo => Ok(Some("approval".to_owned())),
                         Command::Quit => {
                             cx.update(|cx| cx.quit());
                             break;
@@ -87,8 +87,8 @@ fn main() -> Result<()> {
                                 .await;
                         if focused
                             && handle
-                                .update(cx, |popup, _, cx| {
-                                    popup.replace(source.clone(), started, cx)
+                                .update(cx, |popup, window, cx| {
+                                    popup.replace(source.clone(), started, window, cx)
                                 })
                                 .is_ok()
                         {
@@ -110,6 +110,7 @@ fn main() -> Result<()> {
                             Popup::open(
                                 source,
                                 dimensions.clone(),
+                                preferences.clone(),
                                 started,
                                 auto_dismiss && !is_hyprland,
                                 cx,

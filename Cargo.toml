@@ -14,4 +14,5 @@ futures-timer = "3"
 gpui = { git = "https://github.com/zed-industries/zed.git", rev = "344bcda06a42124147911e689684d48a8853ef6b", default-features = false }
 gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "344bcda06a42124147911e689684d48a8853ef6b", default-features = false, features = ["wayland"] }
 rustix = { version = "1", features = ["event"] }
+unicode-segmentation = "1"
 wl-clipboard-rs = "0.9"

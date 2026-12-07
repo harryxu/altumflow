@@ -154,6 +154,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "rustix",
+ "unicode-segmentation",
  "wl-clipboard-rs",
 ]
 

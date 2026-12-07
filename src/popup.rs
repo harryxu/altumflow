@@ -1,30 +1,71 @@
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, KeyBinding,
-    MouseButton, Pixels, ResizeEdge, Rgba, SharedString, Size, Task, TitlebarOptions, Window,
-    WindowAppearance, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, actions, div,
-    prelude::*, px, rgb, size,
+    Anchor, AnchoredPositionMode, AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle,
+    Entity, FocusHandle, FontWeight, Hsla, KeyBinding, MouseButton, PathBuilder, Pixels,
+    ResizeEdge, SharedString, Size, Task, TitlebarOptions, Window, WindowAppearance, WindowBounds,
+    WindowDecorations, WindowHandle, WindowOptions, actions, anchored, canvas, deferred, div,
+    point, prelude::*, px, rgb, rgba, size,
 };
 
 use crate::{
-    desktop::{APP_ID, MAX_SOURCE_BYTES},
-    translation::{PreviewBackend, TranslationBackend},
+    desktop::APP_ID,
+    source_input::{SourceChanged, SourceInput},
+    translation::{Language, PreviewBackend, Provider, TranslationBackend},
 };
 
 actions!(
     popup,
-    [ClosePopup, PasteSource, TranslateSource, CopyTranslation]
+    [
+        ClosePopup,
+        TranslateSource,
+        CopyTranslation,
+        FocusNext,
+        FocusPrevious
+    ]
 );
 
 pub type PopupSize = Rc<Cell<Size<Pixels>>>;
 
+#[derive(Clone, Copy)]
+pub struct PopupPreferences {
+    source: Option<Language>,
+    target: Language,
+    expanded: [bool; 2],
+}
+
+impl Default for PopupPreferences {
+    fn default() -> Self {
+        Self {
+            source: None,
+            target: Language::Chinese,
+            expanded: [true, false],
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LanguageMenu {
+    Source,
+    Target,
+}
+
+#[derive(Default)]
+enum ProviderResult {
+    #[default]
+    Empty,
+    Loading(Task<()>),
+    Ready(SharedString),
+}
+
 pub struct Popup {
-    focus: FocusHandle,
-    source: Option<SharedString>,
-    hint: SharedString,
-    translated: Option<SharedString>,
-    request: Option<Task<()>>,
+    source: Entity<SourceInput>,
+    preferences: Rc<Cell<PopupPreferences>>,
+    results: [ProviderResult; 2],
+    menu: Option<LanguageMenu>,
+    menu_focus: [FocusHandle; 2],
+    provider_focus: [FocusHandle; 2],
+    capture_error: Option<SharedString>,
     first_render: Option<Instant>,
 }
 
@@ -32,15 +73,18 @@ impl Popup {
     pub fn bind_keys(cx: &mut App) {
         cx.bind_keys([
             KeyBinding::new("escape", ClosePopup, Some("TranslationPopup")),
-            KeyBinding::new("ctrl-v", PasteSource, Some("TranslationPopup")),
-            KeyBinding::new("ctrl-enter", TranslateSource, Some("TranslationPopup")),
+            KeyBinding::new("enter", TranslateSource, Some("SourceInput")),
+            KeyBinding::new("ctrl-enter", TranslateSource, Some("SourceInput")),
             KeyBinding::new("ctrl-shift-c", CopyTranslation, Some("TranslationPopup")),
+            KeyBinding::new("tab", FocusNext, Some("TranslationPopup")),
+            KeyBinding::new("shift-tab", FocusPrevious, Some("TranslationPopup")),
         ]);
     }
 
     pub fn open(
         source: Result<Option<String>, SharedString>,
         dimensions: PopupSize,
+        preferences: Rc<Cell<PopupPreferences>>,
         started: Instant,
         dismiss_on_focus_loss: bool,
         cx: &mut App,
@@ -61,14 +105,26 @@ impl Popup {
             },
             move |window, cx| {
                 cx.new(|cx| {
-                    let focus = cx.focus_handle();
-                    focus.focus(window, cx);
+                    let input = cx.new(SourceInput::new);
+                    let sync_colors =
+                        |popup: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                            let color = Colors::for_appearance(window.appearance());
+                            popup.source.update(cx, |input, cx| {
+                                input.set_colors(color.muted, color.accent, color.selection);
+                                cx.notify();
+                            });
+                        };
+                    cx.subscribe(&input, |popup: &mut Self, _, _: &SourceChanged, cx| {
+                        popup.capture_error = None;
+                        popup.clear_results();
+                        cx.notify();
+                    })
+                    .detach();
                     cx.observe_window_bounds(window, move |_, window, _| {
                         dimensions.set(window.viewport_size());
                     })
                     .detach();
-                    cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-                        .detach();
+                    cx.observe_window_appearance(window, sync_colors).detach();
                     if dismiss_on_focus_loss {
                         let mut has_focused = window.is_window_active();
                         cx.observe_window_activation(window, move |_, window, _| {
@@ -81,14 +137,17 @@ impl Popup {
                         .detach();
                     }
                     let mut popup = Self {
-                        focus,
-                        source: None,
-                        translated: None,
-                        hint: "".into(),
-                        request: None,
+                        source: input,
+                        preferences,
+                        results: Default::default(),
+                        menu: None,
+                        menu_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                        provider_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                        capture_error: None,
                         first_render: None,
                     };
-                    popup.replace(source, started, cx);
+                    sync_colors(&mut popup, window, cx);
+                    popup.replace(source, started, window, cx);
                     popup
                 })
             },
@@ -99,171 +158,422 @@ impl Popup {
         &mut self,
         source: Result<Option<String>, SharedString>,
         started: Instant,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.request = None;
-        self.translated = None;
         self.first_render = Some(started);
-        let (source, hint) = match source {
-            Ok(source) => (
-                source.map(SharedString::from),
-                "Copy text in another app, reopen Altumflow, then paste it here.".into(),
-            ),
-            Err(message) => (None, message),
+        self.menu = None;
+        self.capture_error = None;
+        let text = match source {
+            Ok(text) => text.unwrap_or_default(),
+            Err(error) => {
+                self.capture_error = Some(error);
+                String::new()
+            }
         };
-        self.source = source;
-        self.hint = hint;
-        if self.source.is_some() {
-            self.translate(cx);
+        let focus = self.source.update(cx, |input, cx| {
+            input.reset(text, window, cx);
+            input.focus.clone()
+        });
+        focus.focus(window, cx);
+        self.translate_expanded(cx);
+    }
+
+    fn clear_results(&mut self) {
+        // Replacing a pending task cancels it before a result can reach the popup.
+        self.results = Default::default();
+    }
+
+    fn translate_expanded(&mut self, cx: &mut Context<Self>) {
+        self.clear_results();
+        let preferences = self.preferences.get();
+        for provider in Provider::ALL {
+            if preferences.expanded[provider.index()] {
+                self.translate(provider, cx);
+            }
         }
         cx.notify();
     }
 
-    fn paste(&mut self, cx: &mut Context<Self>) {
-        let source = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .filter(|text| !text.trim().is_empty() && text.len() <= MAX_SOURCE_BYTES);
-        if let Some(source) = source {
-            self.request = None;
-            self.translated = None;
-            self.source = Some(source.into());
-        } else {
-            self.hint = "Copy a short text passage, then paste it here.".into();
-        }
-        cx.notify();
-    }
-
-    fn translate(&mut self, cx: &mut Context<Self>) {
-        let Some(source) = self.source.clone() else {
+    fn translate(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        let input = self.source.read(cx);
+        if input.text.trim().is_empty() || input.is_composing() {
             return;
-        };
-        self.translated = None;
-        // Dropping a request task cancels its delivery when the source changes.
-        self.request = Some(cx.spawn(async move |popup, cx| {
-            let translation = PreviewBackend.translate(&source, "es").await;
-            let _ = popup.update(cx, |popup, cx| {
-                popup.translated = Some(translation.text.into());
-                cx.notify();
-            });
-        }));
+        }
+
+        if std::env::var_os("ALTUMFLOW_TRACE").is_some() {
+            eprintln!("preview-request={}", provider.name());
+        }
+        let text = input.text.clone();
+        let preferences = self.preferences.get();
+        self.results[provider.index()] =
+            ProviderResult::Loading(cx.spawn(async move |popup, cx| {
+                let translated = PreviewBackend(provider)
+                    .translate(text.trim(), preferences.source, preferences.target)
+                    .await;
+                let _ = popup.update(cx, |popup, cx| {
+                    popup.results[provider.index()] = ProviderResult::Ready(translated.text.into());
+                    cx.notify();
+                });
+            }));
+    }
+
+    fn toggle_provider(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        let mut preferences = self.preferences.get();
+        let index = provider.index();
+        preferences.expanded[index] = !preferences.expanded[index];
+        self.preferences.set(preferences);
+        self.results[index] = ProviderResult::Empty;
+        if preferences.expanded[index] {
+            self.translate(provider, cx);
+        }
+        self.menu = None;
         cx.notify();
     }
 
-    fn copy(&self, cx: &mut App) {
-        if let Some(text) = &self.translated {
+    fn select_language(
+        &mut self,
+        menu: LanguageMenu,
+        language: Option<Language>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut preferences = self.preferences.get();
+        let changed = match (menu, language) {
+            (LanguageMenu::Source, selected) => {
+                let changed = preferences.source != selected;
+                preferences.source = selected;
+                changed
+            }
+            (LanguageMenu::Target, Some(selected)) => {
+                let changed = preferences.target != selected;
+                preferences.target = selected;
+                changed
+            }
+            (LanguageMenu::Target, None) => false,
+        };
+        self.preferences.set(preferences);
+        self.menu_focus[menu.index()].focus(window, cx);
+        self.menu = None;
+        if changed {
+            self.translate_expanded(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn copy(&self, provider: Option<Provider>, cx: &mut App) {
+        let text = match provider {
+            None => Some(&self.source.read(cx).text),
+            Some(provider) => match &self.results[provider.index()] {
+                ProviderResult::Ready(text) => Some(text),
+                _ => None,
+            },
+        };
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+        }
+    }
+
+    fn menu_button(
+        &self,
+        menu: LanguageMenu,
+        label: &'static str,
+        color: Colors,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let focus = self.menu_focus[menu.index()].clone();
+        let open = self.menu == Some(menu);
+        let button = activate(
+            div()
+                .id(menu.index())
+                .role(gpui::accesskit::Role::Button)
+                .track_focus(&focus)
+                .aria_label(if menu == LanguageMenu::Source {
+                    format!("Source language, {label}")
+                } else {
+                    format!("Target language, {label}")
+                })
+                .aria_expanded(open)
+                .w_full()
+                .h(px(42.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .rounded(px(9.))
+                .text_size(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .hover(move |style| style.bg(color.hover))
+                .focus_visible(move |style| style.bg(color.hover))
+                .child(label)
+                .child(icon(Icon::Chevron, color.muted)),
+            cx.listener(move |popup, _: &(), window, cx| {
+                focus.focus(window, cx);
+                popup.menu = (popup.menu != Some(menu)).then_some(menu);
+                cx.notify();
+            }),
+        );
+        div()
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .child(button)
+            .when(open, |slot| {
+                slot.child(deferred(
+                    anchored()
+                        .anchor(Anchor::TopLeft)
+                        .position_mode(AnchoredPositionMode::Local)
+                        .position(point(px(4.), px(4.)))
+                        .snap_to_window_with_margin(px(8.))
+                        .child(self.language_options(menu, color, cx)),
+                ))
+            })
+    }
+
+    fn language_options(
+        &self,
+        menu: LanguageMenu,
+        color: Colors,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let mut options = div()
+            .id(("language-options", menu.index()))
+            .flex()
+            .flex_col()
+            .w(px(154.))
+            .p(px(4.))
+            .bg(color.base)
+            .rounded(px(9.))
+            .border_1()
+            .border_color(color.separator)
+            .role(gpui::accesskit::Role::ListBox);
+        let preferences = self.preferences.get();
+        for language in std::iter::once(None)
+            .filter(|_| menu == LanguageMenu::Source)
+            .chain(Language::ALL.into_iter().map(Some))
+        {
+            let label = language.map_or("Auto detect", Language::name);
+            let selected = match menu {
+                LanguageMenu::Source => language == preferences.source,
+                LanguageMenu::Target => language == Some(preferences.target),
+            };
+            options = options.child(activate(
+                control(label, label, color)
+                    .tab_stop(true)
+                    .role(gpui::accesskit::Role::ListBoxOption)
+                    .aria_selected(selected)
+                    .when(selected, |button| {
+                        button.bg(color.hover).text_color(color.accent)
+                    }),
+                cx.listener(move |popup, _: &(), window, cx| {
+                    popup.select_language(menu, language, window, cx)
+                }),
+            ));
+        }
+        options
+    }
+
+    fn provider_card(
+        &self,
+        provider: Provider,
+        color: Colors,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let index = provider.index();
+        let expanded = self.preferences.get().expanded[index];
+        let focus = self.provider_focus[index].clone();
+        let row = activate(
+            div()
+                .id(provider.name())
+                .track_focus(&focus)
+                .role(gpui::accesskit::Role::Button)
+                .aria_expanded(expanded)
+                .rounded(px(12.))
+                .h(px(44.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(px(13.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(color.hover))
+                .focus_visible(move |style| style.bg(color.hover))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(provider.name()),
+                )
+                .child(icon(
+                    if expanded {
+                        Icon::Chevron
+                    } else {
+                        Icon::ChevronRight
+                    },
+                    color.muted,
+                )),
+            cx.listener(move |popup, _: &(), window, cx| {
+                focus.focus(window, cx);
+                popup.toggle_provider(provider, cx);
+            }),
+        );
+        let mut card = div().bg(color.panel).rounded(px(12.)).child(row);
+        if expanded {
+            let (result, can_copy) = match &self.results[index] {
+                ProviderResult::Ready(text) => (text.clone(), true),
+                ProviderResult::Loading(task) => {
+                    // The owned task keeps the request alive until it completes or is replaced.
+                    let _pending = task;
+                    ("Translating…".into(), false)
+                }
+                ProviderResult::Empty if self.source.read(cx).text.trim().is_empty() => {
+                    ("Enter source text to translate.".into(), false)
+                }
+                ProviderResult::Empty => (
+                    "Press Enter in the source field to translate.".into(),
+                    false,
+                ),
+            };
+            card = card.child(
+                div()
+                    .px(px(13.))
+                    .pb(px(9.))
+                    .child(
+                        div()
+                            .id(("result", index))
+                            .min_h(px(39.))
+                            .max_h(px(158.))
+                            .overflow_y_scroll()
+                            .text_size(if can_copy { px(20.) } else { px(14.) })
+                            .line_height(px(27.))
+                            .text_color(if can_copy { color.text } else { color.muted })
+                            .child(result),
+                    )
+                    .child(copy_button(
+                        ("copy-result", index),
+                        "Copy translation",
+                        can_copy,
+                        color,
+                        cx.listener(move |popup, _: &(), _, cx| popup.copy(Some(provider), cx)),
+                    )),
+            );
+        }
+        card
+    }
+}
+
+impl LanguageMenu {
+    fn index(self) -> usize {
+        match self {
+            Self::Source => 0,
+            Self::Target => 1,
         }
     }
 }
 
 impl Render for Popup {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(started) = self.first_render.take() {
-            if std::env::var_os("ALTUMFLOW_TRACE").is_some() {
-                // This mark precedes GPU presentation and is useful for local diagnosis.
-                eprintln!(
-                    "popup-render-start-ms={:.2}",
-                    started.elapsed().as_secs_f64() * 1000.
-                );
-            }
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(started) = self.first_render.take()
+            && std::env::var_os("ALTUMFLOW_TRACE").is_some()
+        {
+            eprintln!(
+                "popup-render-start-ms={:.2}",
+                started.elapsed().as_secs_f64() * 1000.
+            );
         }
+        self.content(cx)
+    }
+}
 
-        let color = Colors::for_appearance(window.appearance());
-        let result = self.translated.clone().unwrap_or_else(|| {
-            if self.request.is_some() {
-                "Translating…".into()
-            } else {
-                "".into()
-            }
-        });
-
-        let header = div()
+impl Popup {
+    fn content(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        // GPUI's default lifecycle provides the current desktop appearance to each frame.
+        let color = Colors::for_appearance(cx.window_appearance());
+        let preferences = self.preferences.get();
+        let source = div()
+            .rounded(px(12.))
+            .bg(color.panel)
+            .p(px(11.))
+            .child(
+                div()
+                    .text_size(px(19.))
+                    .line_height(px(27.))
+                    .child(self.source.clone()),
+            )
+            .children(self.capture_error.iter().cloned().map(|error| {
+                div()
+                    .text_size(px(13.))
+                    .text_color(color.muted)
+                    .child(error)
+            }))
+            .child(copy_button(
+                "copy-source",
+                "Copy source",
+                !self.source.read(cx).text.is_empty(),
+                color,
+                cx.listener(|popup, _: &(), _, cx| popup.copy(None, cx)),
+            ));
+        let languages = div()
             .flex()
             .items_center()
-            .justify_between()
+            .gap(px(4.))
+            .bg(color.panel)
+            .rounded(px(12.))
+            .p(px(3.))
+            .child(self.menu_button(
+                LanguageMenu::Source,
+                preferences.source.map_or("Auto detect", Language::name),
+                color,
+                cx,
+            ))
+            .child(icon(Icon::Direction, color.muted))
+            .child(self.menu_button(LanguageMenu::Target, preferences.target.name(), color, cx));
+        let scroll = div()
+            .id("translation-scroll")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .px(px(10.))
+            .pb(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(source)
+                    .child(languages)
+                    .children(
+                        Provider::ALL.map(|provider| self.provider_card(provider, color, cx)),
+                    ),
+            );
+        let header = div()
+            .flex()
             .flex_none()
-            .h(px(48.))
-            .px(px(18.))
-            .border_b_1()
-            .border_color(color.line)
+            .items_center()
+            .h(px(36.))
+            .px(px(13.))
+            .gap(px(9.))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
             .child(
                 div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child("Altumflow"),
             )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(color.muted)
+                    .child("Preview"),
+            )
+            .child(div().flex_1())
             .child(
                 control("close", "Close", color)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(|_, window, _| window.remove_window()),
             );
-
-        let source = div()
-            .id("source-section")
-            .overflow_y_scroll()
-            .min_h(px(0.))
-            .flex_1()
-            .px(px(20.))
-            .py(px(15.))
-            .child(heading("Source text", color))
-            .child(if let Some(source) = &self.source {
-                div().mt(px(7.)).child(source.clone())
-            } else {
-                div()
-                    .mt(px(7.))
-                    .text_color(color.muted)
-                    .child(self.hint.clone())
-            });
-
-        let translation = div()
-            .id("translation-section")
-            .overflow_y_scroll()
-            .min_h(px(0.))
-            .flex_1()
-            .px(px(20.))
-            .py(px(15.))
-            .border_t_1()
-            .border_color(color.line)
-            .child(heading("Spanish · Preview", color))
-            .child(
-                div()
-                    .mt(px(7.))
-                    .text_color(if self.translated.is_some() {
-                        color.text
-                    } else {
-                        color.muted
-                    })
-                    .child(result),
-            );
-
-        let mut footer = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .h(px(50.))
-            .px(px(16.))
-            .border_t_1()
-            .border_color(color.line)
-            .child(
-                control("paste", "Paste source", color)
-                    .on_click(cx.listener(|popup, _, _, cx| popup.paste(cx))),
-            );
-        if self.source.is_some() && self.request.is_none() {
-            footer = footer.child(
-                control("translate", "Translate", color)
-                    .on_click(cx.listener(|popup, _, _, cx| popup.translate(cx))),
-            );
-        }
-        if self.translated.is_some() {
-            footer = footer.child(
-                control("copy", "Copy translation", color)
-                    .on_click(cx.listener(|popup, _, _, cx| popup.copy(cx))),
-            );
-        }
-
         div()
+            .id("translation-popup")
             .relative()
             .size_full()
             .flex()
@@ -274,19 +584,36 @@ impl Render for Popup {
             .text_size(px(15.))
             .line_height(px(22.))
             .key_context("TranslationPopup")
-            .track_focus(&self.focus)
-            .on_action(|_: &ClosePopup, window, _| window.remove_window())
-            .on_action(cx.listener(|popup, _: &PasteSource, _, cx| popup.paste(cx)))
-            .on_action(cx.listener(|popup, _: &TranslateSource, _, cx| {
-                if popup.request.is_none() {
-                    popup.translate(cx);
+            .on_click(cx.listener(|popup, _: &gpui::ClickEvent, _, cx| {
+                if popup.menu.take().is_some() {
+                    cx.notify();
                 }
             }))
-            .on_action(cx.listener(|popup, _: &CopyTranslation, _, cx| popup.copy(cx)))
+            .on_action(cx.listener(|popup, _: &ClosePopup, window, cx| {
+                if let Some(menu) = popup.menu.take() {
+                    popup.menu_focus[menu.index()].focus(window, cx);
+                    cx.notify();
+                } else {
+                    window.remove_window();
+                }
+            }))
+            .on_action(cx.listener(|popup, _: &TranslateSource, _, cx| {
+                if !popup.source.read(cx).is_composing() {
+                    popup.translate_expanded(cx);
+                }
+            }))
+            .on_action(cx.listener(|popup, _: &CopyTranslation, _, cx| {
+                let provider = Provider::ALL.into_iter().find(|provider| {
+                    matches!(popup.results[provider.index()], ProviderResult::Ready(_))
+                });
+                if provider.is_some() {
+                    popup.copy(provider, cx);
+                }
+            }))
+            .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .child(header)
-            .child(source)
-            .child(translation)
-            .child(footer)
+            .child(scroll)
             .child(
                 div()
                     .absolute()
@@ -311,35 +638,129 @@ impl Render for Popup {
     }
 }
 
-fn heading(label: &'static str, color: Colors) -> AnyElement {
-    div()
-        .text_size(px(13.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(color.muted)
-        .child(label)
-        .into_any_element()
+fn activate(
+    button: gpui::Stateful<gpui::Div>,
+    action: impl Fn(&(), &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let action = Rc::new(action);
+    let click = action.clone();
+    button
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            click(&(), window, cx);
+        })
+        .on_key_down(move |event, window, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                cx.stop_propagation();
+                action(&(), window, cx);
+            }
+        })
 }
 
-fn control(id: &'static str, label: &'static str, color: Colors) -> gpui::Stateful<gpui::Div> {
+fn control(
+    id: impl Into<gpui::ElementId>,
+    label: &'static str,
+    color: Colors,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .px(px(9.))
+        .px(px(7.))
         .py(px(3.))
-        .rounded(px(4.))
+        .rounded(px(6.))
         .cursor_pointer()
+        .role(gpui::accesskit::Role::Button)
         .text_size(px(13.))
-        .text_color(color.text)
         .hover(move |style| style.bg(color.hover))
+        .focus_visible(move |style| style.bg(color.hover))
         .child(label)
+}
+
+fn copy_button(
+    id: impl Into<gpui::ElementId>,
+    label: &'static str,
+    enabled: bool,
+    color: Colors,
+    action: impl Fn(&(), &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let button = control(id, "Copy", color)
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .text_color(color.muted)
+        .child(icon(Icon::Copy, color.muted));
+    if enabled {
+        activate(button.tab_stop(true), action).into_any_element()
+    } else {
+        button.opacity(0.65).cursor_default().into_any_element()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Copy,
+    Chevron,
+    ChevronRight,
+    Direction,
+}
+
+fn icon(icon: Icon, color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let origin = bounds.origin;
+            let offset = |x, y| origin + point(px(x), px(y));
+            let mut path = PathBuilder::stroke(px(1.35));
+            match icon {
+                Icon::Copy => {
+                    path.move_to(offset(5., 5.));
+                    path.line_to(offset(5., 2.));
+                    path.line_to(offset(13., 2.));
+                    path.line_to(offset(13., 10.));
+                    path.line_to(offset(10., 10.));
+                    path.move_to(offset(2., 5.));
+                    path.line_to(offset(10., 5.));
+                    path.line_to(offset(10., 13.));
+                    path.line_to(offset(2., 13.));
+                    path.close();
+                }
+                Icon::Chevron => {
+                    path.move_to(offset(4., 6.));
+                    path.line_to(offset(7.5, 9.5));
+                    path.line_to(offset(11., 6.));
+                }
+                Icon::Direction => {
+                    path.move_to(offset(2., 7.5));
+                    path.line_to(offset(12., 7.5));
+                    path.move_to(offset(8.5, 4.));
+                    path.line_to(offset(12., 7.5));
+                    path.line_to(offset(8.5, 11.));
+                }
+                Icon::ChevronRight => {
+                    path.move_to(offset(6., 4.));
+                    path.line_to(offset(9.5, 7.5));
+                    path.line_to(offset(6., 11.));
+                }
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .size(px(15.))
+    .flex_none()
 }
 
 #[derive(Clone, Copy)]
 struct Colors {
-    base: Rgba,
-    text: Rgba,
-    muted: Rgba,
-    line: Rgba,
-    hover: Rgba,
+    base: Hsla,
+    panel: Hsla,
+    text: Hsla,
+    muted: Hsla,
+    separator: Hsla,
+    hover: Hsla,
+    accent: Hsla,
+    selection: Hsla,
 }
 
 impl Colors {
@@ -349,19 +770,25 @@ impl Colors {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ) {
             Self {
-                base: rgb(0x20262b),
-                text: rgb(0xf2f5f4),
-                muted: rgb(0xaebfc3),
-                line: rgb(0x435057),
-                hover: rgb(0x314148),
+                base: rgb(0x1d2125).into(),
+                panel: rgb(0x292e34).into(),
+                text: rgb(0xf0f3f5).into(),
+                muted: rgb(0xb9c4ce).into(),
+                separator: rgb(0x555e69).into(),
+                hover: rgb(0x37414b).into(),
+                accent: rgb(0x91bdf1).into(),
+                selection: rgba(0x438ad960).into(),
             }
         } else {
             Self {
-                base: rgb(0xf7f8f7),
-                text: rgb(0x1e2a2a),
-                muted: rgb(0x465d60),
-                line: rgb(0xd1dddb),
-                hover: rgb(0xe3eeeb),
+                base: rgb(0xf7f8fa).into(),
+                panel: rgb(0xebeef2).into(),
+                text: rgb(0x20262e).into(),
+                muted: rgb(0x4b5868).into(),
+                separator: rgb(0xc8d0da).into(),
+                hover: rgb(0xdce3ec).into(),
+                accent: rgb(0x225998).into(),
+                selection: rgba(0x488eed45).into(),
             }
         }
     }
