@@ -50,45 +50,13 @@ impl TranslationBackend for GoogleBackend {
             return Err("The source text is too long for Google Translate.");
         }
 
-        // Send credentials and text through stdin so neither appears in process arguments.
-        let mut curl = Command::new("curl")
-            .args([
-                "-q",
-                "--silent",
-                "--max-time",
-                "20",
-                "--max-filesize",
-                "1048576",
-                "--write-out",
-                "%{http_code}",
-                "--config",
-                "-",
-            ])
-            .arg(&self.endpoint)
-            .stdin(Stdio::piped())
-            .stderr(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(|_| "Could not start curl. Check that it is installed.")?;
-        let request = writeln!(
-            curl.stdin.take().expect("curl stdin is piped"),
-            "header = \"Content-Type: application/json\"\nheader = \"X-goog-api-key: {}\"\ndata-binary = {}",
+        let config = format!(
+            "header = \"Content-Type: application/json\"\nheader = \"X-goog-api-key: {}\"\ndata-binary = {}\n",
             self.api_key,
             serde_json::Value::String(body)
         );
-        let output = curl
-            .wait_with_output()
-            .map_err(|_| "Could not read the Google response.")?;
-        if output.status.code() == Some(28) {
-            return Err("The Google translation request timed out.");
-        }
-        if !output.status.success() || request.is_err() {
-            return Err("Could not reach Google Translate.");
-        }
-        let (body, status) = output
-            .stdout
-            .split_at(output.stdout.len().saturating_sub(3));
-        let response: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        let (body, status) = google_request(&self.endpoint, &config)?;
+        let response: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
         let key_rejected = response["error"]["details"]
             .as_array()
             .is_some_and(|details| {
@@ -100,7 +68,7 @@ impl TranslationBackend for GoogleBackend {
             response["error"]["message"].as_str(),
             Some("Daily Limit Exceeded" | "User Rate Limit Exceeded")
         );
-        match status {
+        match &status {
             b"200" => response["data"]["translations"][0]["translatedText"]
                 .as_str()
                 .map(|text| Translation {
@@ -120,6 +88,53 @@ impl TranslationBackend for GoogleBackend {
         }
     }
 }
+
+fn google_request(endpoint: &str, config: &str) -> Result<(Vec<u8>, [u8; 3]), &'static str> {
+    // Send credentials and text through stdin so neither appears in process arguments.
+    let mut curl = Command::new("curl")
+        .args([
+            "-q",
+            "--silent",
+            "--max-time",
+            "20",
+            "--max-filesize",
+            "1048576",
+            "--write-out",
+            "%{http_code}",
+            "--config",
+            "-",
+        ])
+        .arg(endpoint)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| "Could not start curl. Check that it is installed.")?;
+    let request = curl
+        .stdin
+        .take()
+        .expect("curl stdin is piped")
+        .write_all(config.as_bytes());
+    let output = curl
+        .wait_with_output()
+        .map_err(|_| "Could not read the Google response.")?;
+    if output.status.code() == Some(28) {
+        return Err("The Google translation request timed out.");
+    }
+    if !output.status.success() || request.is_err() {
+        return Err("Could not reach Google Translate.");
+    }
+    let mut body = output.stdout;
+    let status_offset = body.len().saturating_sub(3);
+    let status = body[status_offset..]
+        .try_into()
+        .map_err(|_| "Google returned an invalid response.")?;
+    body.truncate(status_offset);
+    Ok((body, status))
+}
+
+mod free;
+pub(crate) use free::FreeGoogleBackend;
 
 fn valid_google_key(key: &str) -> bool {
     !key.is_empty()

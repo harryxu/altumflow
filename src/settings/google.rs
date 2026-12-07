@@ -1,39 +1,92 @@
 use std::sync::Arc;
 
-use gpui::{
-    App, Context, CursorStyle, Entity, EventEmitter, FontWeight, KeyBinding, Window, actions, div,
-    prelude::*, px,
+use gpui::{Context, EventEmitter};
+
+use crate::translation::{
+    TranslationBackend,
+    google::{FreeGoogleBackend, GoogleBackend},
 };
 
-use crate::{
-    popup::{Colors, activate, control},
-    source_input::SourceInput,
-    translation::{Provider, TranslationBackend, google::GoogleBackend},
-};
+use super::preferences::PreferenceFile;
+
+mod panel;
+pub(super) use panel::{GooglePanel, bind_keys};
 
 const GOOGLE_CREDENTIAL: &str = "io.github.harryxu.Altumflow/google-cloud-translation";
-const API_LIBRARY: &str = "https://console.cloud.google.com/apis/library/translate.googleapis.com";
-const CREDENTIALS: &str = "https://console.cloud.google.com/apis/credentials";
 
-actions!(google_settings, [SaveGoogleKey]);
-
-pub(super) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("enter", SaveGoogleKey, Some("SecretInput"))]);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Cloud,
+    Free,
 }
 
-pub(super) struct GoogleCredentialsChanged;
+impl Mode {
+    const ALL: [Self; 2] = [Self::Cloud, Self::Free];
 
-impl EventEmitter<GoogleCredentialsChanged> for GoogleSettings {}
+    fn label(self) -> &'static str {
+        match self {
+            Self::Cloud => "Google Cloud Translation API",
+            Self::Free => "Free Google Translate API",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Cloud => "cloud",
+            Self::Free => "free",
+        }
+    }
+}
+
+pub(super) struct GoogleSettingsChanged;
+
+impl EventEmitter<GoogleSettingsChanged> for GoogleSettings {}
 
 pub(super) struct GoogleSettings {
+    enabled: bool,
+    mode: Mode,
+    preferences: PreferenceFile,
+    preferences_save_failed: bool,
     google: Option<Arc<GoogleBackend>>,
     key_is_persistent: bool,
+    cloud_credentials_loaded: bool,
     busy: bool,
     status: Option<&'static str>,
 }
 
 impl GoogleSettings {
     pub(super) fn load(cx: &mut Context<Self>) -> Self {
+        let preferences = PreferenceFile::new("google.json");
+        let saved = preferences.load().unwrap_or_default();
+        let enabled = saved["enabled"].as_bool().unwrap_or(true);
+        let mode = if saved["mode"].as_str() == Some(Mode::Free.key()) {
+            Mode::Free
+        } else {
+            Mode::Cloud
+        };
+        let mut settings = Self {
+            enabled,
+            mode,
+            preferences,
+            preferences_save_failed: false,
+            google: None,
+            key_is_persistent: false,
+            cloud_credentials_loaded: false,
+            busy: false,
+            status: None,
+        };
+        if mode == Mode::Cloud {
+            settings.load_cloud_credentials(cx);
+        }
+        settings
+    }
+
+    fn load_cloud_credentials(&mut self, cx: &mut Context<Self>) {
+        if self.cloud_credentials_loaded {
+            return;
+        }
+        self.cloud_credentials_loaded = true;
+        self.busy = true;
         let read = cx.read_credentials(GOOGLE_CREDENTIAL);
         cx.spawn(async move |settings, cx| {
             let backend = read
@@ -51,24 +104,50 @@ impl GoogleSettings {
             });
         })
         .detach();
-        Self {
-            google: None,
-            key_is_persistent: false,
-            busy: true,
-            status: None,
-        }
     }
 
     pub(super) fn backend(&self) -> Option<Arc<dyn TranslationBackend>> {
-        self.google
-            .clone()
-            .map(|backend| backend as Arc<dyn TranslationBackend>)
+        if !self.enabled {
+            return None;
+        }
+        match self.mode {
+            Mode::Cloud => self
+                .google
+                .clone()
+                .map(|backend| backend as Arc<dyn TranslationBackend>),
+            Mode::Free => Some(Arc::new(FreeGoogleBackend::new())),
+        }
+    }
+
+    fn set_preferences(&mut self, enabled: bool, mode: Mode, cx: &mut Context<Self>) {
+        if self.enabled == enabled && self.mode == mode && !self.preferences_save_failed {
+            return;
+        }
+        let previous = self.enabled.then_some(self.mode);
+        self.enabled = enabled;
+        self.mode = mode;
+        if mode == Mode::Cloud {
+            self.load_cloud_credentials(cx);
+        }
+        self.preferences_save_failed = self
+            .preferences
+            .save(&serde_json::json!({
+                "enabled": self.enabled,
+                "mode": self.mode.key(),
+            }))
+            .is_err();
+        if previous != self.enabled.then_some(self.mode) {
+            cx.emit(GoogleSettingsChanged);
+        }
+        cx.notify();
     }
 
     fn replace_google(&mut self, backend: Option<Arc<GoogleBackend>>, cx: &mut Context<Self>) {
         if self.google != backend {
             self.google = backend;
-            cx.emit(GoogleCredentialsChanged);
+            if self.enabled && self.mode == Mode::Cloud {
+                cx.emit(GoogleSettingsChanged);
+            }
         }
     }
 
@@ -134,162 +213,4 @@ impl GoogleSettings {
         .detach();
         cx.notify();
     }
-}
-
-pub(super) struct GooglePanel {
-    credentials: Entity<GoogleSettings>,
-    key_input: Entity<SourceInput>,
-}
-
-impl GooglePanel {
-    pub(super) fn new(
-        credentials: Entity<GoogleSettings>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let color = Colors::for_appearance(window.appearance());
-        let key_input = cx.new(|cx| {
-            let mut input =
-                SourceInput::secret("Google Cloud API key", "Enter Google Cloud API key", cx);
-            input.set_colors(color.muted, color.accent, color.selection);
-            input
-        });
-        cx.observe_window_appearance(window, |view: &mut GooglePanel, window, cx| {
-            let color = Colors::for_appearance(window.appearance());
-            view.key_input.update(cx, |input, cx| {
-                input.set_colors(color.muted, color.accent, color.selection);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.observe(&credentials, |_, _, cx| cx.notify()).detach();
-        Self {
-            credentials,
-            key_input,
-        }
-    }
-
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = self.key_input.read(cx);
-        if input.is_composing() || self.credentials.read(cx).busy {
-            return;
-        }
-        let key = input.text.trim().to_owned();
-        if self
-            .credentials
-            .update(cx, |settings, cx| settings.save(key, cx))
-        {
-            self.key_input
-                .update(cx, |input, cx| input.reset(String::new(), window, cx));
-        }
-    }
-}
-
-impl Render for GooglePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let color = Colors::for_appearance(cx.window_appearance());
-        let settings = self.credentials.read(cx);
-        let configured = settings.google.is_some();
-        let busy = settings.busy;
-        let status = if busy {
-            "Working…"
-        } else {
-            settings.status.unwrap_or(if configured {
-                "API key configured."
-            } else {
-                "No API key configured."
-            })
-        };
-        div()
-            .id("google-settings")
-            .flex()
-            .flex_col()
-            .gap(px(20.))
-            .on_action(cx.listener(|view, _: &SaveGoogleKey, window, cx| view.save(window, cx)))
-            .child(super::heading(Provider::Google.name()))
-            .child(
-                div().flex().flex_col().gap(px(8.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Google Cloud API key"))
-                    .child(
-                        div()
-                            .bg(color.panel)
-                            .rounded(px(6.))
-                            .px(px(8.))
-                            .py(px(4.))
-                            .child(self.key_input.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(color.muted)
-                            .child(status),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(activate(
-                                control("save-key", "Save API key", color)
-                                    .bg(color.panel)
-                                    .tab_index(0)
-                                    .tab_stop(!busy),
-                                cx.listener(|settings, _: &(), window, cx| {
-                                    settings.save(window, cx)
-                                }),
-                            ))
-                            .when(configured, |row| {
-                                row.child(activate(
-                                    control("remove-key", "Remove API key", color)
-                                        .tab_index(0)
-                                        .tab_stop(!busy),
-                                    cx.listener(|view, _: &(), _, cx| {
-                                        view.credentials.update(cx, GoogleSettings::remove)
-                                    }),
-                                ))
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .border_t_1()
-                    .border_color(color.separator)
-                    .pt(px(16.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Set up Google Cloud"))
-                    .child(
-                        div().text_color(color.muted).child(
-                            "1. Select or create a Google Cloud project, enable billing, then enable Cloud Translation.",
-                        ),
-                    )
-                    .child(browser_link("enable-translation", "Open Cloud Translation API", API_LIBRARY, color))
-                    .child(
-                        div().text_color(color.muted).child(
-                            "2. In Credentials, choose Create credentials, then API key. Restrict the key to Cloud Translation API.",
-                        ),
-                    )
-                    .child(browser_link("create-key", "Open Google Cloud Credentials", CREDENTIALS, color))
-                    .child(div().text_color(color.muted).child("3. Paste the API key above and save it."))
-            )
-    }
-}
-
-fn browser_link(
-    id: &'static str,
-    label: &'static str,
-    url: &'static str,
-    color: Colors,
-) -> impl IntoElement {
-    activate(
-        control(id, label, color)
-            .self_start()
-            .role(gpui::accesskit::Role::Link)
-            .tab_index(0)
-            .cursor(CursorStyle::PointingHand)
-            .text_color(color.accent)
-            .underline(),
-        move |_, _, cx| cx.open_url(url),
-    )
 }

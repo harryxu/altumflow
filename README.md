@@ -37,9 +37,12 @@ Click the gear in the translation popup to open Settings. In **General**, choose
 
 ### Google Translate
 
-Select **Google Translate** in the Settings sidebar. Follow the links to enable Cloud Translation and create an API key, then paste and save the key. Altumflow uses the [Cloud Translation Basic v2 API](https://docs.cloud.google.com/translate/docs/reference/rest/v2/translate) through `curl`, which must be installed.
+Select **Google Translate** in the Settings sidebar. Turn off **Enable Google Translate** to hide its results and stop sending new requests. The app keeps the selected mode and any saved Cloud credentials.
 
-The system keyring stores the API key when available. If the keyring is unavailable, Altumflow uses the key until the resident instance exits. Choose **Remove API key** to remove Google Translate from the popup.
+- **Google Cloud Translation API** is the default. Follow the links to enable Cloud Translation and create an API key, then paste and save the key. The system keyring stores the key when available. If the keyring is unavailable, the key lasts for the current session.
+- **Free Google Translate API** uses the unofficial Google Translate endpoint and does not require a Google Cloud project or API key.
+
+Both modes require `curl`.
 
 | Action | Shortcut |
 | --- | --- |

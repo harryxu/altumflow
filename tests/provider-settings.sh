@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run in a disposable Sway session with a mouse or virtual pointer, wtype, jq, ripgrep, grim, and tesseract.
+# Run on a 1280x720 or larger output in a disposable Sway session.
+# Requires a mouse or virtual pointer, wtype, jq, ripgrep, grim, and tesseract.
 set -euo pipefail
 
 app="$(realpath "${1:-target/release/altumflow}")"
@@ -11,15 +12,23 @@ chmod 700 "$fixture/runtime"
 cat >"$fixture/bin/curl" <<'SCRIPT'
 #!/bin/bash
 cat >/dev/null
-printf 'request\n' >>"$ALTUMFLOW_TEST_DIR/requests"
-printf '%s' '{"data":{"translations":[{"translatedText":"Confirmed cloud result"}]}}200'
+case "${*: -1}" in
+    */translate_a/single)
+        printf 'free\n' >>"$ALTUMFLOW_TEST_DIR/requests"
+        printf '%s' '[[["Confirmed free result","source text"]],null,"en"]200'
+        ;;
+    *)
+        printf 'cloud\n' >>"$ALTUMFLOW_TEST_DIR/requests"
+        printf '%s' '{"data":{"translations":[{"translatedText":"Confirmed cloud result"}]}}200'
+        ;;
+esac
 SCRIPT
 cat >"$fixture/bin/xdg-open" <<'SCRIPT'
 #!/bin/bash
 printf '%s\n' "$1" >"$ALTUMFLOW_TEST_DIR/opened-url"
 SCRIPT
 chmod +x "$fixture/bin/"*
-run=(env -u ALTUMFLOW_KEEP_POPUP_OPEN "PATH=$fixture/bin:$PATH" "DBUS_SESSION_BUS_ADDRESS=unix:path=$fixture/no-session-bus" ALTUMFLOW_NO_PORTAL=1
+run=(env ALTUMFLOW_KEEP_POPUP_OPEN=1 "PATH=$fixture/bin:$PATH" "DBUS_SESSION_BUS_ADDRESS=unix:path=$fixture/no-session-bus" ALTUMFLOW_NO_PORTAL=1
     "ALTUMFLOW_TEST_DIR=$fixture" "XDG_CONFIG_HOME=$fixture/config" "XDG_RUNTIME_DIR=$fixture/runtime"
     "WAYLAND_DISPLAY=$display" "$app")
 
@@ -104,15 +113,22 @@ sleep .25
 screen_text "$settings" | rg -qi 'Font size'
 click_window "$settings" 65 102
 sleep .2
-click_window "$settings" 262 464
+# Keep the two independently focused windows from occluding each other's controls.
+swaymsg "[con_id=$(jq .id <<<"$settings")] resize set width 640 px height 680 px" >/dev/null
+swaymsg "[con_id=$(jq .id <<<"$settings")] move position 0 px 20 px" >/dev/null
+swaymsg "[con_id=$(jq .id <<<"$popup")] move position 720 px 100 px" >/dev/null
+sleep .2
+settings="$(await_window "$popup_id.Settings")"
+popup="$(await_window "$popup_id")"
+click_window "$settings" 262 584
 for ((i=0; i<100; i++)); do
     [[ -s "$fixture/opened-url" ]] && break
     sleep .05
 done
 rg -qx 'https://console.cloud.google.com/apis/credentials' "$fixture/opened-url"
-click_window "$settings" 250 157
+click_window "$settings" 250 278
 wtype fixture-key
-click_window "$settings" 220 227
+click_window "$settings" 220 349
 for ((i=0; i<20; i++)); do
     rendered="$(screen_text "$settings")"
     if rg -qi 'Keyring unavailable' <<<"$rendered"; then break; fi
@@ -148,6 +164,7 @@ read -r source_before result_before <<<"$before"
 swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
 click_window "$settings" 66 63
 click_window "$settings" 370 185
+sleep .15
 jq -e '.font_size == 28' "$fixture/config/altumflow/appearance.json" >/dev/null
 swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 # Moving over the popup keeps the settings window from covering it on pointer-follow setups.
@@ -161,6 +178,57 @@ if ((source_after <= source_before || result_after <= result_before)); then
     exit 1
 fi
 test "$(wc -l <"$fixture/requests")" -eq 1
+
+# Disabling a configured provider hides its result and blocks subsequent submissions.
+swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
+click_window "$settings" 65 102
+click_window "$settings" 596 122
+swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
+click_window "$popup" 50 60
+wtype -k Return
+sleep .25
+if screen_text "$popup" | rg -qi 'Google Translate|Confirmed cloud result'; then
+    echo "The disabled provider was visible" >&2
+    exit 1
+fi
+test "$(cat "$fixture/requests")" = cloud
+
+# The free mode needs no key, and changing the mode of a disabled provider sends no requests.
+swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
+click_window "$settings" 235 198
+click_window "$settings" 234 276
+sleep .2
+rendered="$(screen_text "$settings")"
+rg -qi 'Free Google Translate' <<<"$rendered"
+if rg -qi 'Save API key|Set up Google Cloud' <<<"$rendered"; then
+    echo "Cloud configuration was visible in free mode" >&2
+    exit 1
+fi
+jq -e '.enabled == false and .mode == "free"' "$fixture/config/altumflow/google.json" >/dev/null
+test "$(cat "$fixture/requests")" = cloud
+
+click_window "$settings" 596 122
+swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
+for ((i=0; i<20; i++)); do
+    rendered="$(screen_text "$popup")"
+    if rg -qi 'Confirmed free result' <<<"$rendered"; then break; fi
+    sleep .1
+done
+rg -qi 'Confirmed free result' <<<"$rendered"
+test "$(cat "$fixture/requests")" = $'cloud\nfree'
+
+# Switching back to Cloud reuses the key saved earlier in the session.
+swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
+click_window "$settings" 235 198
+click_window "$settings" 234 241
+swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
+for ((i=0; i<20; i++)); do
+    rendered="$(screen_text "$popup")"
+    if rg -qi 'Confirmed cloud result' <<<"$rendered"; then break; fi
+    sleep .1
+done
+rg -qi 'Confirmed cloud result' <<<"$rendered"
+test "$(cat "$fixture/requests")" = $'cloud\nfree\ncloud'
 
 read -r x y < <(jq -r '.rect | "\(.x + .width - 26) \(.y + 18)"' <<<"$popup")
 click "$x" "$y"

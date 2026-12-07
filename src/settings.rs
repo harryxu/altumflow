@@ -1,5 +1,6 @@
 mod general;
 mod google;
+mod preferences;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -14,7 +15,7 @@ use crate::{
     translation::{Provider, TranslationBackend},
 };
 use general::GeneralSettings;
-use google::{GoogleCredentialsChanged, GooglePanel, GoogleSettings};
+use google::{GooglePanel, GoogleSettings, GoogleSettingsChanged};
 
 const SETTINGS_ID: &str = "io.github.harryxu.Altumflow.Settings";
 
@@ -48,7 +49,7 @@ pub struct AppSettings {
 impl AppSettings {
     pub fn load(cx: &mut Context<Self>) -> Self {
         let google = cx.new(GoogleSettings::load);
-        cx.subscribe(&google, |_, _, _: &GoogleCredentialsChanged, cx| {
+        cx.subscribe(&google, |_, _, _: &GoogleSettingsChanged, cx| {
             cx.emit(ProviderChanged(Provider::Google));
         })
         .detach();

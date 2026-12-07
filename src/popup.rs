@@ -767,7 +767,7 @@ pub(crate) enum Icon {
     Direction,
 }
 
-fn icon(icon: Icon, color: Hsla) -> impl IntoElement {
+pub(crate) fn icon(icon: Icon, color: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
