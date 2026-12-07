@@ -1,0 +1,23 @@
+# Altumflow
+
+Altumflow is a desktop tool for translating text selected in other applications.
+
+## Language
+
+**Selection translation**  
+A translation initiated with a global shortcut after selecting text in another application.
+
+**Source text**  
+The text the user submits to Altumflow for translation.
+
+**Target language**  
+The language the user wants the **source text** translated into.
+
+**Translated text**  
+The result of translating the **source text** into the **target language**.
+
+**Translation popup**  
+The floating window opened by the global shortcut. It shows the **source text** above the **translated text**.
+
+**Translation backend**  
+A service or data source that provides a translation for the **source text**.
