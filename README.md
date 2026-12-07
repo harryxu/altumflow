@@ -15,6 +15,8 @@ cargo build --release --locked
 
 The app ID is `io.github.harryxu.Altumflow`. On Omarchy with Hyprland, Altumflow registers its floating rule at runtime before opening the popup. The rule leaves placement to the desktop and lets the popup reopen at its last size. The title bar moves the popup and the lower-right corner resizes it. Altumflow remembers the size until the resident process exits.
 
+On Hyprland, click outside the popup or switch windows with the keyboard to dismiss it. Moving the pointer away leaves it visible. On other desktops, the popup closes when it loses focus. The translation shortcut brings it back with the current selection. Set `ALTUMFLOW_KEEP_POPUP_OPEN=1` when starting the resident instance to keep it visible while switching apps. On Hyprland, the shortcut can focus that existing popup directly.
+
 On other Hyprland setups, you can add an optional popup rule to the Lua configuration:
 
 ```lua

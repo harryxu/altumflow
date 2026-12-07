@@ -49,6 +49,9 @@ fn main() -> Result<()> {
                 eprintln!("compositor={}", cx.compositor_name());
             }
             Popup::bind_keys(cx);
+            let auto_dismiss =
+                env::var_os("ALTUMFLOW_KEEP_POPUP_OPEN").as_deref() != Some("1".as_ref());
+            let is_hyprland = desktop::is_hyprland();
             cx.spawn(async move |cx| {
                 let _instance = instance;
                 let dimensions = Rc::new(Cell::new(size(px(520.), px(380.))));
@@ -73,25 +76,45 @@ fn main() -> Result<()> {
                         }
                     };
 
-                    if let Some(window) = popup
-                        && window
-                            .update(cx, |popup, window, cx| {
-                                popup.replace(source.clone(), started, cx);
-                                window.activate_window();
-                            })
-                            .is_ok()
+                    if let Some(handle) = popup
+                        && let Ok(active) =
+                            handle.update(cx, |_, window, _| window.is_window_active())
                     {
-                        continue;
+                        let focused = active
+                            || cx
+                                .background_executor()
+                                .spawn(async { desktop::focus_popup() })
+                                .await;
+                        if focused
+                            && handle
+                                .update(cx, |popup, _, cx| {
+                                    popup.replace(source.clone(), started, cx)
+                                })
+                                .is_ok()
+                        {
+                            continue;
+                        }
+                        // Wayland compositors can decline to focus an existing window.
+                        // Reopen on the active desktop when focusing it did not work.
+                        let _ = handle.update(cx, |_, window, _| window.remove_window());
                     }
                     if let Err(error) = cx
                         .background_executor()
-                        .spawn(async { desktop::prepare_popup() })
+                        .spawn(async move { desktop::prepare_popup(auto_dismiss) })
                         .await
                     {
                         eprintln!("Could not prepare the translation popup. {error}");
                     }
                     match cx
-                        .update(|cx| Popup::open(source, dimensions.clone(), started, cx))
+                        .update(|cx| {
+                            Popup::open(
+                                source,
+                                dimensions.clone(),
+                                started,
+                                auto_dismiss && !is_hyprland,
+                                cx,
+                            )
+                        })
                         .await
                     {
                         Ok(window) => popup = Some(window),

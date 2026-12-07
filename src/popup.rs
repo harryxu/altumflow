@@ -42,6 +42,7 @@ impl Popup {
         source: Result<Option<String>, SharedString>,
         dimensions: PopupSize,
         started: Instant,
+        dismiss_on_focus_loss: bool,
         cx: &mut App,
     ) -> Task<anyhow::Result<WindowHandle<Self>>> {
         let bounds = Bounds::centered(None, dimensions.get(), cx);
@@ -68,6 +69,17 @@ impl Popup {
                     .detach();
                     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                         .detach();
+                    if dismiss_on_focus_loss {
+                        let mut has_focused = window.is_window_active();
+                        cx.observe_window_activation(window, move |_, window, _| {
+                            if window.is_window_active() {
+                                has_focused = true;
+                            } else if has_focused {
+                                window.remove_window();
+                            }
+                        })
+                        .detach();
+                    }
                     let mut popup = Self {
                         focus,
                         source: None,
@@ -95,7 +107,7 @@ impl Popup {
         let (source, hint) = match source {
             Ok(source) => (
                 source.map(SharedString::from),
-                "Copy text in another app, then paste it here.".into(),
+                "Copy text in another app, reopen Altumflow, then paste it here.".into(),
             ),
             Err(message) => (None, message),
         };
