@@ -1,6 +1,6 @@
 # Target Omarchy and KDE Plasma on Wayland for selection translation
 
-The first release targets Wayland sessions on Omarchy (Hyprland) and KDE Plasma. Shortcut activation and selection capture use separate desktop integrations. Pressing the shortcut submits the text available through the Wayland primary selection. The offer can outlive the visible highlight, so the shortcut may translate an earlier selection. If primary text is unavailable, the popup prompts the user to copy and paste the source text and start the translation explicitly.
+The first release targets Wayland sessions on Omarchy (Hyprland) and KDE Plasma. Shortcut activation and selection capture use separate desktop integrations. Pressing the shortcut submits a new text offer from the Wayland primary selection. Because the offer can outlive the visible highlight, Altumflow reads each offer once per resident session. When no new text is available, the popup opens with an empty source field for manual entry.
 
 ## Desktop activation
 

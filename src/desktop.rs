@@ -4,19 +4,20 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, bail};
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use async_channel::Sender;
 use futures_lite::{StreamExt, future::block_on};
-use wl_clipboard_rs::paste::{ClipboardType, MimeType, Seat, get_contents};
+mod selection;
+
+pub use selection::Selection;
 
 pub const APP_ID: &str = "io.github.harryxu.Altumflow";
 const SHORTCUT_ID: &str = "translate-selection";
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
-const SELECTION_TIMEOUT: Duration = Duration::from_millis(350);
 
 #[cfg(target_os = "linux")]
 pub fn is_hyprland() -> bool {
@@ -268,42 +269,4 @@ async fn listen_for_shortcut(sender: Sender<Command>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-pub fn read_selection() -> Result<Option<String>> {
-    use wl_clipboard_rs::paste::Error::{ClipboardEmpty, NoMimeType, NoSeats};
-
-    let (mut pipe, _) =
-        match get_contents(ClipboardType::Primary, Seat::Unspecified, MimeType::Text) {
-            Ok(contents) => contents,
-            Err(ClipboardEmpty | NoMimeType | NoSeats) => return Ok(None),
-            Err(error) => return Err(anyhow!(error)),
-        };
-
-    let mut bytes = Vec::new();
-    let deadline = Instant::now() + SELECTION_TIMEOUT;
-    let mut buffer = [0; 8192];
-    loop {
-        use rustix::event::{PollFd, PollFlags, Timespec, poll};
-
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let timeout = Timespec::try_from(remaining)?;
-        let mut descriptor = [PollFd::new(&pipe, PollFlags::IN)];
-        match poll(&mut descriptor, Some(&timeout)) {
-            Ok(0) => bail!("The selection did not respond. Copy the text and paste it here."),
-            Err(rustix::io::Errno::INTR) => continue,
-            Err(error) => return Err(error.into()),
-            Ok(_) => {}
-        }
-        let count = pipe.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        if bytes.len() + count > MAX_SOURCE_BYTES {
-            bail!("The selection is too long. Select a shorter passage.");
-        }
-        bytes.extend_from_slice(&buffer[..count]);
-    }
-    let source = String::from_utf8(bytes).context("The selection is not valid UTF-8 text")?;
-    Ok((!source.trim().is_empty()).then_some(source))
 }

@@ -154,6 +154,9 @@ dependencies = [
  "rustix",
  "serde_json",
  "url",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
  "wl-clipboard-rs",
 ]
 

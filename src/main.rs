@@ -9,7 +9,7 @@ mod ui;
 use std::{cell::Cell, env, rc::Rc, time::Instant};
 
 use anyhow::{Context as _, Result, bail};
-use desktop::{Command, Instance};
+use desktop::{Command, Instance, Selection};
 use gpui::{AnyWindowHandle, AppContext as _, QuitMode, SharedString, WeakEntity, px, size};
 use popup::{Popup, PopupPreferences};
 use settings::AppSettings;
@@ -63,17 +63,24 @@ fn main() -> Result<()> {
                 let dimensions = Rc::new(Cell::new(size(px(520.), px(508.))));
                 let preferences = Rc::new(Cell::new(PopupPreferences::default()));
                 let mut popup: Option<(AnyWindowHandle, WeakEntity<Popup>)> = None;
+                let mut selection = Selection::default();
                 while let Ok(command) = receiver.recv().await {
                     let started = Instant::now();
                     if env::var_os("ALTUMFLOW_TRACE").is_some() {
                         eprintln!("trigger received");
                     }
                     let source = match command {
-                        Command::Activate => cx
-                            .background_executor()
-                            .spawn(async { desktop::read_selection() })
-                            .await
-                            .map_err(|error| SharedString::from(error.to_string())),
+                        Command::Activate => {
+                            let (reader, result) = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    let result = selection.capture();
+                                    (selection, result)
+                                })
+                                .await;
+                            selection = reader;
+                            result.map_err(|error| SharedString::from(error.to_string()))
+                        }
                         Command::Quit => {
                             cx.update(|cx| cx.quit());
                             break;

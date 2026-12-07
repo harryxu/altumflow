@@ -428,4 +428,43 @@ if ! rg -qx ja "$fixture/target-language"; then
     echo "The translation request did not use Japanese as its target" >&2
     exit 1
 fi
+# A retained PRIMARY offer is used once. Re-selecting identical text creates a new offer.
+await_request_count() {
+    for ((i=0; i<40; i++)); do
+        if [[ "$(wc -l <"$fixture/requests")" -ge "$1" ]]; then break; fi
+        sleep .05
+    done
+    test "$(wc -l <"$fixture/requests")" -eq "$1"
+}
+await_empty_source() {
+    local popup rendered=
+    for ((i=0; i<20; i++)); do
+        popup="$(window "$popup_id")"
+        if [[ -n "$popup" ]]; then
+            rendered="$(screen_text "$popup")"
+            if rg -qi 'Enter source text' <<<"$rendered"; then return; fi
+        fi
+        sleep .1
+    done
+    printf 'Expected an empty source field. Saw:\n%s\n' "$rendered" >&2
+    return 1
+}
+await_request_count 7
+printf '%s' 'Fresh selection' | wl-copy --primary
+"${run[@]}" translate
+await_request_count 9
+
+"${run[@]}" translate
+await_empty_source
+test "$(wc -l <"$fixture/requests")" -eq 9
+
+printf '%s' 'Fresh selection' | wl-copy --primary
+"${run[@]}" translate
+await_request_count 11
+
+wl-copy --primary --clear
+"${run[@]}" translate
+await_empty_source
+test "$(wc -l <"$fixture/requests")" -eq 11
+
 echo "Provider settings and popup reopening passed on Sway"

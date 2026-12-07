@@ -10,7 +10,10 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "g
 async-channel = "2"
 futures-lite = "2"
 gpui-kit = { version = "0.13", default-features = false, features = ["gpui-pre", "component", "assets"] }
-rustix = { version = "1", features = ["event"] }
+rustix = { version = "1", features = ["event", "pipe"] }
 serde_json = "1"
 url = "2"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wl-clipboard-rs = "0.9"

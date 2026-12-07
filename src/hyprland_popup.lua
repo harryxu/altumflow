@@ -25,18 +25,36 @@ local function dismiss(window)
     end, { type = "oneshot", timeout = 1 })
 end
 
-local function outside_click()
+local function outside_click(button)
     local window = popup
     local cursor = window and window.visible and hl.get_cursor_pos()
-    if cursor and (cursor.x < window.at.x or cursor.y < window.at.y
-        or cursor.x >= window.at.x + window.size.x or cursor.y >= window.at.y + window.size.y) then
+    if not cursor then return end
+
+    local left, top = window.at.x, window.at.y
+    local right, bottom = left + window.size.x, top + window.size.y
+    if button == 272 then
+        -- GPUI Kit's resize band extends 4 logical pixels past the window geometry.
+        local resize_margin = 4
+        if hl.get_config("general.resize_on_border") then
+            local border = hl.get_config("general.border_size")
+            local extension = hl.get_config("general.extend_border_grab_area")
+            resize_margin = math.max(resize_margin, border + extension)
+        end
+        if cursor.x >= left - resize_margin and cursor.x <= right + resize_margin
+            and cursor.y >= top - resize_margin and cursor.y <= bottom + resize_margin then
+            return
+        end
+    end
+
+    if cursor.x < left or cursor.y < top or cursor.x >= right or cursor.y >= bottom then
         dismiss(window)
     end
 end
 
 -- These bindings leave the click available to the application underneath.
 for _, button in ipairs({ 272, 273, 274 }) do
-    hl.bind("mouse:" .. button, outside_click, { non_consuming = true, ignore_mods = true })
+    hl.bind("mouse:" .. button, function() outside_click(button) end,
+        { non_consuming = true, ignore_mods = true })
 end
 
 -- Hyprland's eFocusReason values for explicit focus and workspace switches.

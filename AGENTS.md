@@ -1,3 +1,7 @@
+## Desktop UI
+
+Use GPUI Kit for desktop UI. When adding or changing controls, use the matching component from `gpui::component` when it supports the required behavior. Compose app-specific layouts and interactions with the GPUI primitives re-exported by `gpui-kit`. [GPUI Kit documentation](https://gpui-kit.com/)
+
 ## Agent skills
 
 ### Issue tracker

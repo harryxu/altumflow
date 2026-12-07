@@ -29,7 +29,7 @@ hl.window_rule({
 
 On KDE Plasma, an app-specific window rule can set **Initial placement** to **Centered**.
 
-The popup fills the editable source field from the current selection and translates it when available. An empty selection opens a focused field. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The target defaults to Chinese. The popup shows a result section for each configured provider. Editing the source text leaves existing translations visible. Press Enter to submit your edits to the expanded providers. Reopening a provider section displays its cached translation when available. The language choices and expansion state last for the resident session.
+The popup fills the editable source field and translates it when a new Wayland selection is available. With no new selection, it opens with an empty, focused source field. Selecting the same text again makes it available for translation again. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The target defaults to Chinese. The popup shows a result section for each configured provider. Editing the source text leaves existing translations visible. Press Enter to submit your edits to the expanded providers. Reopening a provider section displays its cached translation when available. The language choices and expansion state last for the resident session.
 
 ## Settings
 
