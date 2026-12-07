@@ -112,6 +112,10 @@ impl GoogleSettings {
         .detach();
     }
 
+    pub(super) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub(super) fn backend(&self) -> Option<Arc<dyn TranslationBackend>> {
         if !self.enabled {
             return None;

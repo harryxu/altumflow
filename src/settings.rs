@@ -60,6 +60,12 @@ impl AppSettings {
         }
     }
 
+    pub fn provider_enabled(&self, provider: Provider, cx: &App) -> bool {
+        match provider {
+            Provider::Google => self.google.read(cx).is_enabled(),
+        }
+    }
+
     pub fn backend(&self, provider: Provider, cx: &App) -> Option<Arc<dyn TranslationBackend>> {
         match provider {
             Provider::Google => self.google.read(cx).backend(),

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run on a 1280x720 or larger output in a disposable Sway session.
-# Requires a mouse or virtual pointer, wtype, jq, ripgrep, grim, and tesseract.
+# Requires a mouse or virtual pointer, wtype, jq, ripgrep, grim, tesseract, and wl-paste.
 set -euo pipefail
 
 app="$(realpath "${1:-target/release/altumflow}")"
@@ -108,8 +108,8 @@ if screen_text "$popup" | rg -qi 'Google Translate|Microsoft Translator'; then
     exit 1
 fi
 
-read -r x y < <(jq -r '.rect | "\(.x + .width - 60) \(.y + 18)"' <<<"$popup")
-click "$x" "$y"
+screen_text "$popup" | rg -qi 'No translation providers are configured'
+click_window "$popup" 68 282
 settings="$(await_window "$popup_id.Settings")"
 test "$(jq .id <<<"$settings")" != "$(jq .id <<<"$popup")"
 test -n "$(window "$popup_id")"
@@ -170,6 +170,27 @@ if ! rg -qi 'Confirmed cloud result' <<<"$rendered"; then
     exit 1
 fi
 
+# Select the first translated word using Shift-click and copy just that selection.
+read -r word_x word_y word_width word_height < <(
+    capture_window "$popup" | tesseract stdin stdout --psm 11 tsv 2>/dev/null |
+        awk -F '\t' '$12 == "Confirmed" { print $7, $8, $9, $10 }'
+)
+read -r x y < <(jq -r '.rect | "\(.x) \(.y)"' <<<"$popup")
+selection_y=$((y + word_y + word_height / 2))
+click "$((x + word_x))" "$selection_y"
+wtype -M shift -s 600 -m shift &
+shift_pid=$!
+sleep .15
+click "$((x + word_x + word_width + 2))" "$selection_y"
+wait "$shift_pid"
+wtype -s 150 -M ctrl -k c -m ctrl
+sleep .15
+selection="$(wl-paste --no-newline)"
+if ! [[ "$selection" =~ ^Confirmed[[:space:]]*$ ]]; then
+    echo "Copy did not return the selected part of the translation" >&2
+    exit 1
+fi
+
 # Reopening the provider card restores its result without sending the same text again.
 click_window "$popup" 140 252
 sleep .15
@@ -217,6 +238,7 @@ if screen_text "$popup" | rg -qi 'Google Translate|Confirmed cloud result'; then
     echo "The disabled provider was visible" >&2
     exit 1
 fi
+screen_text "$popup" | rg -qi 'No translation providers are enabled'
 test "$(cat "$fixture/requests")" = cloud
 
 # The free mode needs no key, and changing the mode of a disabled provider sends no requests.

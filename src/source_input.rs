@@ -23,6 +23,7 @@ pub struct SourceInput {
     reveal_cursor: bool,
     dragging: bool,
     secret: bool,
+    read_only: bool,
     label: &'static str,
     placeholder: &'static str,
     placeholder_color: Hsla,
@@ -45,6 +46,7 @@ impl SourceInput {
             reveal_cursor: false,
             dragging: false,
             secret: false,
+            read_only: false,
             label: "Source text",
             placeholder: "Enter source text",
             placeholder_color: gpui::black(),
@@ -58,6 +60,17 @@ impl SourceInput {
             secret: true,
             label,
             placeholder,
+            ..Self::new(cx)
+        }
+    }
+
+    pub fn translated(text: String, selection_color: Hsla, cx: &mut Context<Self>) -> Self {
+        Self {
+            text: text.into(),
+            read_only: true,
+            label: "Translated text",
+            placeholder: "",
+            selection_color,
             ..Self::new(cx)
         }
     }
@@ -171,7 +184,8 @@ impl SourceInput {
                     self.anchor = 0;
                     self.move_cursor(self.text.len(), true, window, cx);
                 }
-                "c" | "x" if !self.secret && !selection.is_empty() => {
+                "c" | "x"
+                    if !self.secret && !selection.is_empty() && (key.key == "c" || !self.read_only) => {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         self.text[selection.clone()].to_owned(),
                     ));
@@ -180,7 +194,7 @@ impl SourceInput {
                         self.changed(window, cx);
                     }
                 }
-                "v" => {
+                "v" if !self.read_only => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                         self.replace_range(selection, &text);
                         self.changed(window, cx);
@@ -229,7 +243,7 @@ impl SourceInput {
                         .map_or(self.text.len(), |index| self.cursor + index);
                     self.move_cursor(offset, modifiers.shift, window, cx);
                 }
-                "backspace" | "delete" => {
+                "backspace" | "delete" if !self.read_only => {
                     let range = if selection.is_empty() {
                         if key.key == "backspace" {
                             self.previous_grapheme()..self.cursor
@@ -244,7 +258,7 @@ impl SourceInput {
                         self.changed(window, cx);
                     }
                 }
-                "enter" if modifiers.shift && !self.secret => {
+                "enter" if modifiers.shift && !self.secret && !self.read_only => {
                     self.replace_range(selection, "\n");
                     self.changed(window, cx);
                 }
@@ -438,19 +452,25 @@ impl Render for SourceInput {
                 },
             )]);
         }
-        let height = px(if self.secret { 30. } else { 84. });
+        let (height, key_context, role) = if self.read_only {
+            (px(39.), "TranslatedText", gpui::accesskit::Role::Document)
+        } else if self.secret {
+            (px(30.), "SecretInput", gpui::accesskit::Role::TextInput)
+        } else {
+            (px(84.), "SourceInput", gpui::accesskit::Role::MultilineTextInput)
+        };
         let entity = cx.entity();
         let layout = text.layout().clone();
         div()
             .id("source-input")
-            .key_context(if self.secret { "SecretInput" } else { "SourceInput" })
+            .key_context(key_context)
             .track_focus(&self.focus)
-            .role(if self.secret { gpui::accesskit::Role::TextInput } else { gpui::accesskit::Role::MultilineTextInput })
+            .role(role)
             .aria_label(self.label)
             .relative()
             .w_full()
-            .h(height)
-            .px(px(2.))
+            .when(self.read_only, |view| view.min_h(height).max_h(px(158.)))
+            .when(!self.read_only, |view| view.h(height).px(px(2.)))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .cursor(CursorStyle::IBeam)
@@ -496,7 +516,7 @@ impl Render for SourceInput {
                             .unwrap_or(layout.bounds().origin);
                         let line_height = layout.line_height();
                         let accent = input.accent;
-                        if focus.is_focused(window) {
+                        if !input.read_only && focus.is_focused(window) {
                             window.handle_input(
                                 &focus,
                                 ElementInputHandler::new(layout.bounds(), entity.clone()),

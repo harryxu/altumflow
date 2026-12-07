@@ -56,7 +56,7 @@ enum ProviderResult {
     #[default]
     Empty,
     Loading(Task<()>),
-    Ready(SharedString),
+    Ready(Entity<SourceInput>),
     Failed(&'static str),
 }
 
@@ -118,6 +118,14 @@ impl Popup {
                                 input.set_colors(color.muted, color.accent, color.selection);
                                 cx.notify();
                             });
+                            for result in &popup.results {
+                                if let ProviderResult::Ready(text) = result {
+                                    text.update(cx, |input, cx| {
+                                        input.set_colors(color.muted, color.accent, color.selection);
+                                        cx.notify();
+                                    });
+                                }
+                            }
                         };
                     cx.subscribe(&input, |popup: &mut Self, _, _: &SourceChanged, cx| {
                         popup.capture_error = None;
@@ -232,12 +240,17 @@ impl Popup {
         });
         self.results[provider.index()] =
             ProviderResult::Loading(cx.spawn(async move |popup, cx| {
-                let result = match request.await {
-                    Ok(translated) => ProviderResult::Ready(translated.text.into()),
-                    Err(message) => ProviderResult::Failed(message),
-                };
+                let result = request.await;
                 let _ = popup.update(cx, |popup, cx| {
-                    popup.results[provider.index()] = result;
+                    popup.results[provider.index()] = match result {
+                        Ok(translated) => {
+                            let color = Colors::for_appearance(cx.window_appearance());
+                            ProviderResult::Ready(cx.new(|cx| {
+                                SourceInput::translated(translated.text, color.selection, cx)
+                            }))
+                        }
+                        Err(message) => ProviderResult::Failed(message),
+                    };
                     cx.notify();
                 });
             }));
@@ -296,7 +309,7 @@ impl Popup {
         let text = match provider {
             None => Some(&self.source.read(cx).text),
             Some(provider) => match &self.results[provider.index()] {
-                ProviderResult::Ready(text) => Some(text),
+                ProviderResult::Ready(text) => Some(&text.read(cx).text),
                 _ => None,
             },
         };
@@ -450,12 +463,12 @@ impl Popup {
         let mut card = div().bg(color.panel).rounded(px(12.)).child(row);
         if expanded {
             let (result, can_copy) = match &self.results[index] {
-                ProviderResult::Ready(text) => (text.clone(), true),
-                ProviderResult::Failed(message) => ((*message).into(), false),
+                ProviderResult::Ready(text) => (text.clone().into_any_element(), true),
+                ProviderResult::Failed(message) => (div().child(*message).into_any_element(), false),
                 ProviderResult::Loading(task) => {
                     // The owned task keeps the request alive until it completes or is replaced.
                     let _pending = task;
-                    ("Translating…".into(), false)
+                    (div().child("Translating…").into_any_element(), false)
                 }
                 ProviderResult::Empty => return card,
             };
@@ -468,8 +481,6 @@ impl Popup {
                         div()
                             .id(("result", index))
                             .min_h(px(39.))
-                            .max_h(px(158.))
-                            .overflow_y_scroll()
                             .text_size(text_size)
                             .line_height(text_size * 1.35)
                             .text_color(if can_copy { color.text } else { color.muted })
@@ -555,6 +566,11 @@ impl Popup {
             ))
             .child(icon(Icon::Direction, color.muted))
             .child(self.menu_button(LanguageMenu::Target, preferences.target.name(), color, cx));
+        let settings = self.settings.read(cx);
+        let mut providers = Provider::ALL.into_iter()
+            .filter(|&provider| settings.backend(provider, cx).is_some())
+            .peekable();
+        let no_available_providers = providers.peek().is_none();
         let scroll = div()
             .id("translation-scroll")
             .flex_1()
@@ -570,10 +586,42 @@ impl Popup {
                     .child(source)
                     .child(languages)
                     .children(
-                        Provider::ALL.into_iter()
-                            .filter(|&provider| self.settings.read(cx).backend(provider, cx).is_some())
-                            .map(|provider| self.provider_card(provider, color, cx)),
-                    ),
+                        providers.map(|provider| self.provider_card(provider, color, cx)),
+                    )
+                    .when(no_available_providers, |content| {
+                        let any_enabled = Provider::ALL.into_iter()
+                            .any(|provider| settings.provider_enabled(provider, cx));
+                        content.child(
+                            div()
+                                .rounded(px(12.))
+                                .bg(color.panel)
+                                .px(px(13.))
+                                .py(px(12.))
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .gap(px(8.))
+                                .child(
+                                    div().text_color(color.muted).child(if any_enabled {
+                                        "No translation providers are configured."
+                                    } else {
+                                        "No translation providers are enabled."
+                                    }),
+                                )
+                                .child(activate(
+                                    control("open-provider-settings", "Open Settings", color)
+                                        .bg(color.base)
+                                        .text_color(color.accent)
+                                        .min_h(px(30.))
+                                        .flex()
+                                        .items_center()
+                                        .tab_index(0),
+                                    cx.listener(|popup, _: &(), _, cx| {
+                                        AppSettings::open(popup.settings.clone(), cx);
+                                    }),
+                                )),
+                        )
+                    }),
             );
         let header = div()
             .flex()
