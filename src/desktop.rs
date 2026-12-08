@@ -13,6 +13,7 @@ use async_channel::Sender;
 use futures_lite::{StreamExt, future::block_on};
 mod kwin;
 mod selection;
+pub mod tray;
 
 pub use selection::Selection;
 
@@ -169,6 +170,7 @@ pub fn set_popup_pinned(pinned: bool, auto_dismiss: bool) -> Result<()> {
 pub enum Command {
     Translate,
     TranslateSelection,
+    OpenSettings,
     Quit,
 }
 
@@ -177,6 +179,7 @@ impl Command {
         match self {
             Self::Translate => b't',
             Self::TranslateSelection => b'a',
+            Self::OpenSettings => b's',
             Self::Quit => b'q',
         }
     }
@@ -249,6 +252,7 @@ impl Instance {
                     let command = match byte[0] {
                         b't' => Command::Translate,
                         b'a' => Command::TranslateSelection,
+                        b's' => Command::OpenSettings,
                         b'q' => Command::Quit,
                         _ => continue,
                     };
