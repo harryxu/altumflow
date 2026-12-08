@@ -199,9 +199,8 @@ impl Popup {
                                     {
                                         popup.apply_pin(true, cx);
                                     }
-                                } else if popup.auto_dismiss
+                                } else if popup.should_auto_dismiss()
                                     && has_focused
-                                    && !popup.preferences.get().pinned
                                     && !popup.settings.read(cx).window_is_open()
                                 {
                                     window.remove_window();
@@ -229,6 +228,24 @@ impl Popup {
                 })
             },
         )
+    }
+
+    fn should_auto_dismiss(&self) -> bool {
+        self.auto_dismiss && !self.preferences.get().pinned
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = AppSettings::open(self.settings.clone(), cx);
+        cx.spawn_in(window, async move |popup, cx| {
+            if open.await {
+                let _ = popup.update_in(cx, |popup, window, _| {
+                    if popup.should_auto_dismiss() {
+                        window.remove_window();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn apply_pin(&mut self, pinned: bool, cx: &mut Context<Self>) {
@@ -623,8 +640,8 @@ impl Popup {
                                     Button::new("open-provider-settings")
                                         .label("Open Settings")
                                         .small()
-                                        .on_click(cx.listener(|popup, _, _, cx| {
-                                            AppSettings::open(popup.settings.clone(), cx);
+                                        .on_click(cx.listener(|popup, _, window, cx| {
+                                            popup.open_settings(window, cx);
                                         })),
                                 ),
                         )
@@ -637,57 +654,56 @@ impl Popup {
         } else {
             Icon::new(AssetIconName::Pin).text_color(theme.muted_foreground)
         };
-        let toolbar =
-            div()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .h(px(36.))
-                .pr(px(13.))
-                .child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                            cx.stop_propagation();
-                            window.start_window_move();
-                        }),
-                )
-                .child(
-                    Toggle::new("pin")
-                        .icon(pin_icon.small())
-                        .ghost()
-                        .small()
-                        .checked(pinned)
-                        .tooltip(if pinned {
-                            "Unpin window"
-                        } else {
-                            "Pin window on top"
-                        })
-                        .on_click(cx.listener(|popup, pinned: &bool, _, cx| {
-                            popup.set_pinned(*pinned, cx);
-                        })),
-                )
-                .child(
-                    Button::new("settings")
-                        .icon(IconName::Settings)
-                        .ghost()
-                        .small()
-                        .accessibility_label("Settings")
-                        .tooltip("Settings")
-                        .on_click(cx.listener(|popup, _, _, cx| {
-                            AppSettings::open(popup.settings.clone(), cx)
-                        })),
-                )
-                .child(
-                    Button::new("close")
-                        .icon(IconName::Close)
-                        .ghost()
-                        .small()
-                        .accessibility_label("Close")
-                        .tooltip("Close")
-                        .on_click(|_, window, _| window.remove_window()),
-                );
+        let toolbar = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(px(36.))
+            .pr(px(13.))
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        cx.stop_propagation();
+                        window.start_window_move();
+                    }),
+            )
+            .child(
+                Toggle::new("pin")
+                    .icon(pin_icon.small())
+                    .ghost()
+                    .small()
+                    .checked(pinned)
+                    .tooltip(if pinned {
+                        "Unpin window"
+                    } else {
+                        "Pin window on top"
+                    })
+                    .on_click(cx.listener(|popup, pinned: &bool, _, cx| {
+                        popup.set_pinned(*pinned, cx);
+                    })),
+            )
+            .child(
+                Button::new("settings")
+                    .icon(IconName::Settings)
+                    .ghost()
+                    .small()
+                    .accessibility_label("Settings")
+                    .tooltip("Settings")
+                    .on_click(cx.listener(|popup, _, window, cx| {
+                        popup.open_settings(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("close")
+                    .icon(IconName::Close)
+                    .ghost()
+                    .small()
+                    .accessibility_label("Close")
+                    .tooltip("Close")
+                    .on_click(|_, window, _| window.remove_window()),
+            );
         div()
             .id("translation-popup")
             .size_full()

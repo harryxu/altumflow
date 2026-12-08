@@ -7,7 +7,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight,
-    KeyBinding, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
+    KeyBinding, Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
     component::{
         IconName, Sizable, TitleBar,
         button::{Button, ButtonVariants},
@@ -105,17 +105,17 @@ impl AppSettings {
         self.window.opening.get() || self.window.handle.get().is_some()
     }
 
-    pub fn open(settings: Entity<Self>, cx: &mut App) {
+    pub fn open(settings: Entity<Self>, cx: &mut App) -> Task<bool> {
         let state = settings.read(cx).window.clone();
         if state.opening.get() {
-            return;
+            return Task::ready(false);
         }
         if let Some(handle) = state.handle.get()
             && handle
                 .update(cx, |_, window, _| window.activate_window())
                 .is_ok()
         {
-            return;
+            return Task::ready(true);
         }
         state.opening.set(true);
         let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
@@ -158,14 +158,19 @@ impl AppSettings {
             },
         );
         cx.spawn(async move |_| {
-            if let Ok((handle, _)) = open.await {
-                state.handle.set(Some(handle));
-            } else {
-                eprintln!("Could not open Altumflow Settings.");
-            }
+            let result = open.await;
             state.opening.set(false);
+            match result {
+                Ok((handle, _)) => {
+                    state.handle.set(Some(handle));
+                    true
+                }
+                Err(error) => {
+                    eprintln!("Could not open Altumflow Settings. {error}");
+                    false
+                }
+            }
         })
-        .detach();
     }
 }
 
