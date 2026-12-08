@@ -33,7 +33,7 @@ The popup fills the editable source field and translates it when a new Wayland s
 
 ## Settings
 
-Click the gear in the translation popup to open Settings. In **General**, choose a font size for the source text and translated text. The change applies immediately and is saved for the next launch. Use **Open configuration folder** to find `config.yml`. The file groups font size under `appearance` and provider preferences under `translators`. On startup, Altumflow imports legacy JSON settings when `config.yml` is absent.
+Click the gear in the translation popup to open Settings. In **General**, choose a font size for the source text and translated text. The change applies immediately and is saved for the next launch. Use **Open configuration folder** to find `config.yml`. The file groups font size under `appearance` and provider preferences under `translators`.
 
 ### Google Translate
 

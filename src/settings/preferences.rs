@@ -28,30 +28,12 @@ impl ConfigFile {
             return Value::Null;
         };
         match read_config(directory) {
-            Ok(Some(config)) => config,
-            Ok(None) => read_legacy(directory).0,
+            Ok(config) => config,
             Err(error) => {
                 eprintln!("Could not read config.yml: {error}");
                 Value::Null
             }
         }
-    }
-
-    pub(super) fn migrate(&self) -> io::Result<()> {
-        let Some(directory) = self.directory().filter(|directory| directory.is_dir()) else {
-            return Ok(());
-        };
-        let lock = fs::File::open(directory)?;
-        lock.lock()?;
-        if read_config(directory)?.is_none() {
-            let (config, imported) = read_legacy(directory);
-            if !imported.is_empty() || config != json!({}) {
-                write_config(directory, &config)?;
-                lock.sync_all()?;
-                remove_imported_files(imported);
-            }
-        }
-        Ok(())
     }
 
     pub(crate) fn save_section(&self, section: &[&str], values: Value) -> io::Result<()> {
@@ -64,10 +46,7 @@ impl ConfigFile {
         fs::create_dir_all(directory)?;
         let lock = fs::File::open(directory)?;
         lock.lock()?;
-        let (mut config, imported) = match read_config(directory)? {
-            Some(config) => (config, Vec::new()),
-            None => read_legacy(directory),
-        };
+        let mut config = read_config(directory)?;
 
         let mut group = &mut config;
         for name in section {
@@ -79,12 +58,7 @@ impl ConfigFile {
                 .expect("configuration fields form a mapping")
                 .clone(),
         );
-        write_config(directory, &config)?;
-        if !imported.is_empty() {
-            lock.sync_all()?;
-            remove_imported_files(imported);
-        }
-        Ok(())
+        write_config(directory, &config)
     }
 }
 
@@ -97,10 +71,10 @@ fn object(value: &mut Value) -> io::Result<&mut Map<String, Value>> {
     })
 }
 
-fn read_config(directory: &Path) -> io::Result<Option<Value>> {
+fn read_config(directory: &Path) -> io::Result<Value> {
     let yaml = match fs::read(directory.join("config.yml")) {
         Ok(yaml) => yaml,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(json!({})),
         Err(error) => return Err(error),
     };
     let mut config: Value = serde_saphyr::from_slice(&yaml).map_err(io::Error::other)?;
@@ -108,47 +82,7 @@ fn read_config(directory: &Path) -> io::Result<Option<Value>> {
         config = json!({});
     }
     object(&mut config)?;
-    Ok(Some(config))
-}
-
-fn read_legacy(directory: &Path) -> (Value, Vec<PathBuf>) {
-    let mut config = json!({});
-    let mut imported = Vec::new();
-    for (name, section) in [
-        ("appearance.json", &["appearance"][..]),
-        ("google.json", &["translators", "google"][..]),
-        ("bing.json", &["translators", "bing"][..]),
-    ] {
-        let path = directory.join(name);
-        if let Some(value) = read_legacy_file(&path).filter(Value::is_object) {
-            let mut group = &mut config;
-            for key in section {
-                group = &mut group[*key];
-            }
-            *group = value;
-            imported.push(path);
-        }
-    }
-
-    let path = directory.join("popup.json");
-    if let Some(popup) = read_legacy_file(&path) {
-        let mut migrated = json!({});
-        for provider in ["google", "bing"] {
-            if let Some(expanded) = popup["expanded"][provider].as_bool() {
-                config["translators"][provider]["expanded"] = expanded.into();
-                migrated["expanded"][provider] = expanded.into();
-            }
-        }
-        if migrated == popup {
-            imported.push(path);
-        }
-    }
-    (config, imported)
-}
-
-fn read_legacy_file(path: &Path) -> Option<Value> {
-    let contents = fs::read(path).ok()?;
-    serde_json::from_slice(&contents).ok()
+    Ok(config)
 }
 
 fn write_config(directory: &Path, config: &Value) -> io::Result<()> {
@@ -164,15 +98,4 @@ fn write_config(directory: &Path, config: &Value) -> io::Result<()> {
         let _ = fs::remove_file(pending);
     }
     result
-}
-
-fn remove_imported_files(imported: Vec<PathBuf>) {
-    for path in imported {
-        if let Err(error) = fs::remove_file(&path) {
-            eprintln!(
-                "Could not remove the migrated file {}: {error}",
-                path.display()
-            );
-        }
-    }
 }

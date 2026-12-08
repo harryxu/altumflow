@@ -44,10 +44,18 @@ printf '%s\n' "$1" >"$ALTUMFLOW_TEST_DIR/opened-url"
 SCRIPT
 chmod +x "$fixture/bin/"*
 mkdir -p "$fixture/config/altumflow"
-printf '%s\n' '{"font_size":20}' >"$fixture/config/altumflow/appearance.json"
-printf '%s\n' '{"enabled":true,"mode":"cloud"}' >"$fixture/config/altumflow/google.json"
-printf '%s\n' '{"enabled":false}' >"$fixture/config/altumflow/bing.json"
-printf '%s\n' '{"expanded":{"google":true,"bing":true}}' >"$fixture/config/altumflow/popup.json"
+cat >"$fixture/config/altumflow/config.yml" <<'YAML'
+appearance:
+  font_size: 20
+translators:
+  google:
+    enabled: true
+    mode: cloud
+    expanded: true
+  bing:
+    enabled: false
+    expanded: true
+YAML
 run=(env ALTUMFLOW_KEEP_POPUP_OPEN=1 "PATH=$fixture/bin:$PATH" "DBUS_SESSION_BUS_ADDRESS=unix:path=$fixture/no-session-bus" ALTUMFLOW_NO_PORTAL=1
     "ALTUMFLOW_TEST_DIR=$fixture" "XDG_CONFIG_HOME=$fixture/config" "XDG_RUNTIME_DIR=$fixture/runtime"
     "WAYLAND_DISPLAY=$display" "$app")
@@ -171,14 +179,6 @@ await_closed() {
 
 popup_id=io.github.harryxu.Altumflow
 popup="$(await_window "$popup_id")"
-config_json | jq -e '
-    .appearance.font_size == 20
-    and .translators.google == {enabled: true, mode: "cloud", expanded: true}
-    and .translators.bing == {enabled: false, expanded: true}
-' >/dev/null
-for name in appearance google bing popup; do
-    test ! -e "$fixture/config/altumflow/$name.json"
-done
 sleep .25
 if screen_text "$popup" | rg -qi 'Google Translate|Microsoft Translator'; then
     echo "An unconfigured provider was visible" >&2
