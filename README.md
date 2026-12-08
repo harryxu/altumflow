@@ -27,7 +27,7 @@ Altumflow attempts to register a **Translate selection** action through the Glob
 
 ### Popup behavior
 
-The app ID is `io.github.harryxu.Altumflow`. On Omarchy with Hyprland, Altumflow registers runtime rules that float the translation popup and hide its compositor title bar. Drag the empty space to the left of the popup buttons to move it. Drag the lower-right corner to resize it. Altumflow remembers the size until the resident process exits.
+The app ID is `io.github.harryxu.Altumflow`. On Omarchy with Hyprland, Altumflow registers runtime rules that float the translation popup and hide its compositor title bar. When Hyprland has shadows enabled, the popup keeps its shadow on both floating and tiled workspaces. Drag the empty space to the left of the popup buttons to move it. Drag the lower-right corner to resize it. Altumflow remembers the size until the resident process exits.
 
 On Hyprland, click outside the popup or switch windows with the keyboard to dismiss it. Moving the pointer away leaves it visible. On other desktops, the popup closes when it loses focus. The translation shortcut brings it back with the current selection. Set `ALTUMFLOW_KEEP_POPUP_OPEN=1` when starting the resident instance to keep it visible while switching apps. On Hyprland, the shortcut can focus that existing popup directly.
 

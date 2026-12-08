@@ -95,6 +95,7 @@ local frame = {{
     name = "altumflow-runtime-popup-frame",
     match = {{ class = class }},
     border_size = 0,
+    no_shadow = false,
 }}
 if hl.plugin.hyprbars then
     frame["hyprbars:no_bar"] = true
