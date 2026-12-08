@@ -19,16 +19,24 @@ fn main() -> Result<()> {
     let argument = arguments.next();
     let command = match argument.as_deref() {
         None | Some("serve") => None,
-        Some("translate") => Some(Command::Activate),
+        Some("translate") => Some(match arguments.next().as_deref() {
+            None => Command::Translate,
+            Some("-s") => Command::TranslateSelection,
+            Some(argument) => bail!("Unknown translate option {argument}. Run altumflow --help."),
+        }),
         Some("quit") => Some(Command::Quit),
         Some("--help" | "-h") => {
-            println!("Altumflow\n\nUsage: altumflow [serve | translate | quit]");
+            println!(
+                "Altumflow\n\nUsage: altumflow [serve | translate [-s] | quit]\n\n\
+                 translate      Open the popup for manual input\n\
+                 translate -s   Open the popup with the current selection"
+            );
             return Ok(());
         }
         Some(argument) => bail!("Unknown argument {argument}. Run altumflow --help."),
     };
     if arguments.next().is_some() {
-        bail!("Altumflow accepts one command. Run altumflow --help.");
+        bail!("Unexpected extra argument. Run altumflow --help.");
     }
 
     let Some(instance) = Instance::acquire(command).context("Could not start Altumflow")? else {
@@ -77,7 +85,8 @@ fn main() -> Result<()> {
                         eprintln!("trigger received");
                     }
                     let source = match command {
-                        Command::Activate => {
+                        Command::Translate => Ok(None),
+                        Command::TranslateSelection => {
                             let (reader, result) = cx
                                 .background_executor()
                                 .spawn(async move {

@@ -470,18 +470,23 @@ await_empty_source() {
 await_request_count 7
 printf '%s' 'Fresh selection' | wl-copy --primary
 "${run[@]}" translate
+await_empty_source
+await_request_count 7
+
+# Manual activation leaves the offer available for an explicit selection translation.
+"${run[@]}" translate -s
 await_request_count 9
 
-"${run[@]}" translate
+"${run[@]}" translate -s
 await_empty_source
 test "$(wc -l <"$fixture/requests")" -eq 9
 
 printf '%s' 'Fresh selection' | wl-copy --primary
-"${run[@]}" translate
+"${run[@]}" translate -s
 await_request_count 11
 
 wl-copy --primary --clear
-"${run[@]}" translate
+"${run[@]}" translate -s
 await_empty_source
 test "$(wc -l <"$fixture/requests")" -eq 11
 

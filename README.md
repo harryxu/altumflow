@@ -11,7 +11,7 @@ cargo build --release --locked
 ./target/release/altumflow translate
 ```
 
-`altumflow serve` starts the resident instance. Use a global shortcut to call `altumflow translate`, using the absolute executable path if it is outside your desktop's search path. Altumflow also attempts to register a **Translate selection** action with the Global Shortcuts portal. Use one binding for the action. Set `ALTUMFLOW_NO_PORTAL=1` when starting the instance if you use a command binding and want to skip portal registration.
+`altumflow translate` opens the popup with an empty source field for manual input. Use `altumflow translate -s` to read the current selection and fill the source field. Bind that command to a global shortcut for selection translation, using the absolute executable path if it is outside your desktop's search path. Altumflow also attempts to register a **Translate selection** action with the Global Shortcuts portal. Use one binding for the action. Set `ALTUMFLOW_NO_PORTAL=1` when starting the instance if you use a command binding and want to skip portal registration. `altumflow serve` starts the resident instance.
 
 The app ID is `io.github.harryxu.Altumflow`. On Omarchy with Hyprland, Altumflow registers its floating rule at runtime before opening the popup. The rule leaves placement to the desktop and lets the popup reopen at its last size. The title bar moves the popup and the lower-right corner resizes it. Altumflow remembers the size until the resident process exits.
 
@@ -29,7 +29,7 @@ hl.window_rule({
 
 On KDE Plasma, an app-specific window rule can set **Initial placement** to **Centered**.
 
-The popup fills the editable source field and translates it when a new Wayland selection is available. With no new selection, it opens with an empty, focused source field. Selecting the same text again makes it available for translation again. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The target defaults to Chinese. The popup shows a result section for each configured provider. Editing the source text leaves existing translations visible. Press Enter to submit your edits to the expanded providers. Reopening a provider section displays its cached translation when available. Language choices last for the resident session. Each provider section restores its last expanded or collapsed state across restarts.
+Selection translation fills the editable source field and translates it when a new Wayland selection is available. With no new selection, the field is empty and focused. Selecting the same text again makes it available for translation again. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The target defaults to Chinese. The popup shows a result section for each configured provider. Editing the source text leaves existing translations visible. Press Enter to submit your edits to the expanded providers. Reopening a provider section displays its cached translation when available. Language choices last for the resident session. Each provider section restores its last expanded or collapsed state across restarts.
 
 ## Settings
 

@@ -154,14 +154,16 @@ pub fn set_popup_pinned(pinned: bool, auto_dismiss: bool) -> Result<()> {
 
 #[derive(Clone, Copy)]
 pub enum Command {
-    Activate,
+    Translate,
+    TranslateSelection,
     Quit,
 }
 
 impl Command {
     fn byte(self) -> u8 {
         match self {
-            Self::Activate => b'a',
+            Self::Translate => b't',
+            Self::TranslateSelection => b'a',
             Self::Quit => b'q',
         }
     }
@@ -232,7 +234,8 @@ impl Instance {
                         continue;
                     }
                     let command = match byte[0] {
-                        b'a' => Command::Activate,
+                        b't' => Command::Translate,
+                        b'a' => Command::TranslateSelection,
                         b'q' => Command::Quit,
                         _ => continue,
                     };
@@ -275,7 +278,7 @@ pub fn register_shortcut(sender: Sender<Command>) {
     thread::spawn(move || {
         if let Err(error) = block_on(listen_for_shortcut(sender)) {
             eprintln!(
-                "Global shortcut unavailable. Bind `altumflow translate` in your desktop settings. {error}"
+                "Global shortcut unavailable. Bind `altumflow translate -s` in your desktop settings. {error}"
             );
         }
     });
@@ -295,7 +298,9 @@ async fn listen_for_shortcut(sender: Sender<Command>) -> Result<()> {
         .await?
         .response()?;
     while let Some(signal) = activated.next().await {
-        if signal.shortcut_id() == SHORTCUT_ID && sender.send(Command::Activate).await.is_err() {
+        if signal.shortcut_id() == SHORTCUT_ID
+            && sender.send(Command::TranslateSelection).await.is_err()
+        {
             break;
         }
     }
