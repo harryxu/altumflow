@@ -1,12 +1,12 @@
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, ClipboardItem, Context, Entity, KeyBinding, Pixels, SharedString,
-    Size, Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
+    AnyWindowHandle, App, Bounds, ClipboardItem, Context, Entity, KeyBinding, MouseButton, Pixels,
+    SharedString, Size, Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
     assets::IconName as AssetIconName,
     base::Disableable,
     component::{
-        ActiveTheme, Icon, IconName, IndexPath, Sizable, TitleBar,
+        ActiveTheme, Icon, IconName, IndexPath, Sizable,
         accordion::Accordion,
         alert::Alert,
         button::{Button, ButtonVariants, Toggle, ToggleVariants},
@@ -26,7 +26,7 @@ use crate::{
     desktop::{self, APP_ID, MAX_SOURCE_BYTES},
     settings::{AppSettings, ProviderChanged, preferences::ConfigFile},
     translation::{Language, Provider},
-    ui::{SelectOption, follow_system_appearance, window_title},
+    ui::{SelectOption, follow_system_appearance},
 };
 
 actions!(
@@ -129,13 +129,15 @@ impl Popup {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some("Altumflow".into()),
-                    ..TitleBar::title_bar_options()
+                    appears_transparent: true,
+                    ..Default::default()
                 }),
                 window_decorations: Some(WindowDecorations::Client),
                 window_min_size: Some(size(px(320.), px(300.))),
                 app_id: Some(APP_ID.to_owned()),
                 is_minimizable: false,
-                ..TitleBar::window_options()
+                app_owns_titlebar_drag: true,
+                ..Default::default()
             },
             cx,
             move |window, cx| {
@@ -635,12 +637,22 @@ impl Popup {
         } else {
             Icon::new(AssetIconName::Pin).text_color(theme.muted_foreground)
         };
-        let header =
-            TitleBar::new()
-                .window_controls(false)
+        let toolbar =
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
                 .h(px(36.))
                 .pr(px(13.))
-                .child(window_title("Altumflow"))
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            cx.stop_propagation();
+                            window.start_window_move();
+                        }),
+                )
                 .child(
                     Toggle::new("pin")
                         .icon(pin_icon.small())
@@ -703,7 +715,7 @@ impl Popup {
             }))
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
-            .child(header)
+            .child(toolbar)
             .children(
                 self.pin_warning
                     .map(|warning| Alert::warning("pin-warning", warning)),

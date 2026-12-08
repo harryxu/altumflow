@@ -91,6 +91,15 @@ end
 if not registered then
     o.window(class, {{ name = "altumflow-runtime-popup", float = true }})
 end
+local frame = {{
+    name = "altumflow-runtime-popup-frame",
+    match = {{ class = class }},
+    border_size = 0,
+}}
+if hl.plugin.hyprbars then
+    frame["hyprbars:no_bar"] = true
+end
+hl.window_rule(frame)
 "#
         ));
     }
@@ -103,14 +112,17 @@ end
         APP_ID,
     ));
     script.push_str(include_str!("hyprland_popup.lua"));
-    // Omarchy recreates its Lua state on reload. Check its registration before
-    // opening each popup so the workspace rule keeps excluding Altumflow.
+    // Restore the runtime rules before each open in case Omarchy reloaded.
     let output = std::process::Command::new("hyprctl")
         .args(["eval", &script])
         .output()
         .context("Could not run hyprctl")?;
     if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "ok" {
-        bail!("Hyprland did not accept the Altumflow popup configuration");
+        bail!(
+            "Hyprland did not accept the Altumflow popup configuration: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
     }
     Ok(())
 }
