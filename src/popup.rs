@@ -630,6 +630,11 @@ impl Popup {
             )
             .overflow_y_scrollbar();
         let pinned = self.preferences.get().pinned;
+        let pin_icon = if pinned {
+            Icon::new(AssetIconName::Pin)
+        } else {
+            Icon::new(AssetIconName::Pin).text_color(theme.muted_foreground)
+        };
         let header =
             TitleBar::new()
                 .window_controls(false)
@@ -638,14 +643,7 @@ impl Popup {
                 .child(window_title("Altumflow"))
                 .child(
                     Toggle::new("pin")
-                        .icon(
-                            Icon::new(if pinned {
-                                AssetIconName::PinOff
-                            } else {
-                                AssetIconName::Pin
-                            })
-                            .small(),
-                        )
+                        .icon(pin_icon.small())
                         .ghost()
                         .small()
                         .checked(pinned)
