@@ -3,12 +3,13 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 use gpui::{
     AnyWindowHandle, App, Bounds, ClipboardItem, Context, Entity, KeyBinding, Pixels, SharedString,
     Size, Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
+    assets::IconName as AssetIconName,
     base::Disableable,
     component::{
         ActiveTheme, Icon, IconName, IndexPath, Sizable, TitleBar,
         accordion::Accordion,
         alert::Alert,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonVariants, Toggle, ToggleVariants},
         clipboard::Clipboard,
         input::{InputEvent, Textarea, TextareaState},
         scroll::ScrollableElement,
@@ -22,7 +23,7 @@ use gpui::{
 };
 
 use crate::{
-    desktop::{APP_ID, MAX_SOURCE_BYTES},
+    desktop::{self, APP_ID, MAX_SOURCE_BYTES},
     settings::{AppSettings, ProviderChanged, preferences::ConfigFile},
     translation::{Language, Provider},
     ui::{SelectOption, follow_system_appearance, window_title},
@@ -40,6 +41,7 @@ pub struct PopupPreferences {
     source: Option<Language>,
     target: Language,
     expanded: [bool; Provider::ALL.len()],
+    pub pinned: bool,
 }
 
 impl PopupPreferences {
@@ -57,6 +59,7 @@ impl PopupPreferences {
             source: None,
             target: Language::Chinese,
             expanded,
+            pinned: saved["popup"]["pinned"].as_bool().unwrap_or_default(),
         }
     }
 
@@ -97,6 +100,8 @@ pub struct Popup {
     target_language: Entity<LanguageSelect>,
     capture_error: Option<SharedString>,
     first_render: Option<Instant>,
+    auto_dismiss: bool,
+    pin_warning: Option<&'static str>,
 }
 
 impl Popup {
@@ -115,7 +120,7 @@ impl Popup {
         preferences: Rc<Cell<PopupPreferences>>,
         settings: Entity<AppSettings>,
         started: Instant,
-        dismiss_on_focus_loss: bool,
+        auto_dismiss: bool,
         cx: &mut App,
     ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Self>)>> {
         let bounds = Bounds::centered(None, dimensions.get(), cx);
@@ -179,14 +184,24 @@ impl Popup {
                         ));
                     })
                     .detach();
-                    if dismiss_on_focus_loss {
+                    if !desktop::is_hyprland() {
                         let mut has_focused = window.is_window_active();
+                        let mut restore_pin = preferences.get().pinned;
                         cx.observe_window_activation(
                             window,
                             move |popup: &mut Self, window, cx| {
                                 if window.is_window_active() {
                                     has_focused = true;
-                                } else if has_focused && !popup.settings.read(cx).window_is_open() {
+                                    if std::mem::take(&mut restore_pin)
+                                        && popup.preferences.get().pinned
+                                    {
+                                        popup.apply_pin(true, cx);
+                                    }
+                                } else if popup.auto_dismiss
+                                    && has_focused
+                                    && !popup.preferences.get().pinned
+                                    && !popup.settings.read(cx).window_is_open()
+                                {
                                     window.remove_window();
                                 }
                             },
@@ -204,12 +219,37 @@ impl Popup {
                         target_language,
                         capture_error: None,
                         first_render: None,
+                        auto_dismiss,
+                        pin_warning: None,
                     };
                     popup.replace(source, started, window, cx);
                     popup
                 })
             },
         )
+    }
+
+    fn apply_pin(&mut self, pinned: bool, cx: &mut Context<Self>) {
+        self.pin_warning = desktop::set_popup_pinned(pinned, self.auto_dismiss)
+            .err()
+            .map(|error| {
+                eprintln!("Could not change popup stacking order: {error:#}");
+                "Could not change the window’s stacking order."
+            });
+        cx.notify();
+    }
+
+    fn set_pinned(&mut self, pinned: bool, cx: &mut Context<Self>) {
+        self.apply_pin(pinned, cx);
+        let mut preferences = self.preferences.get();
+        preferences.pinned = pinned;
+        self.preferences.set(preferences);
+        if let Err(error) =
+            ConfigFile::new().save_section(&["popup"], serde_json::json!({ "pinned": pinned }))
+        {
+            eprintln!("Could not save popup pin: {error}");
+            self.pin_warning = Some("Could not save the pin setting for next time.");
+        }
     }
 
     pub fn replace(
@@ -589,12 +629,35 @@ impl Popup {
                     }),
             )
             .overflow_y_scrollbar();
+        let pinned = self.preferences.get().pinned;
         let header =
             TitleBar::new()
                 .window_controls(false)
                 .h(px(36.))
                 .pr(px(13.))
                 .child(window_title("Altumflow"))
+                .child(
+                    Toggle::new("pin")
+                        .icon(
+                            Icon::new(if pinned {
+                                AssetIconName::PinOff
+                            } else {
+                                AssetIconName::Pin
+                            })
+                            .small(),
+                        )
+                        .ghost()
+                        .small()
+                        .checked(pinned)
+                        .tooltip(if pinned {
+                            "Unpin window"
+                        } else {
+                            "Pin window on top"
+                        })
+                        .on_click(cx.listener(|popup, pinned: &bool, _, cx| {
+                            popup.set_pinned(*pinned, cx);
+                        })),
+                )
                 .child(
                     Button::new("settings")
                         .icon(IconName::Settings)
@@ -643,6 +706,10 @@ impl Popup {
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .child(header)
+            .children(
+                self.pin_warning
+                    .map(|warning| Alert::warning("pin-warning", warning)),
+            )
             .child(scroll)
     }
 }

@@ -45,7 +45,7 @@ fn main() -> Result<()> {
     }
 
     gpui::application()
-        .with_assets(gpui::assets::Assets)
+        .with_assets(gpui::assets::AllAssets)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
             if env::var_os("ALTUMFLOW_TRACE").is_some() {
@@ -65,7 +65,6 @@ fn main() -> Result<()> {
             let settings = cx.new(AppSettings::load);
             let auto_dismiss =
                 env::var_os("ALTUMFLOW_KEEP_POPUP_OPEN").as_deref() != Some("1".as_ref());
-            let is_hyprland = desktop::is_hyprland();
             cx.spawn(async move |cx| {
                 let _instance = instance;
                 let dimensions = Rc::new(Cell::new(size(px(520.), px(508.))));
@@ -105,7 +104,7 @@ fn main() -> Result<()> {
                                 .background_executor()
                                 .spawn(async { desktop::focus_popup() })
                                 .await;
-                        if focused
+                        if (focused || preferences.get().pinned)
                             && handle
                                 .update(cx, |_, window, cx| {
                                     view.update(cx, |popup, cx| {
@@ -120,9 +119,10 @@ fn main() -> Result<()> {
                         // Reopen on the active desktop when focusing it did not work.
                         let _ = handle.update(cx, |_, window, _| window.remove_window());
                     }
+                    let pinned = preferences.get().pinned;
                     if let Err(error) = cx
                         .background_executor()
-                        .spawn(async move { desktop::prepare_popup(auto_dismiss) })
+                        .spawn(async move { desktop::prepare_popup(auto_dismiss, pinned) })
                         .await
                     {
                         eprintln!("Could not prepare the translation popup. {error}");
@@ -135,7 +135,7 @@ fn main() -> Result<()> {
                                 preferences.clone(),
                                 settings.clone(),
                                 started,
-                                auto_dismiss && !is_hyprland,
+                                auto_dismiss,
                                 cx,
                             )
                         })

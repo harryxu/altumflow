@@ -11,6 +11,7 @@ use anyhow::{Context as _, Result, bail};
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use async_channel::Sender;
 use futures_lite::{StreamExt, future::block_on};
+mod kwin;
 mod selection;
 
 pub use selection::Selection;
@@ -63,7 +64,7 @@ pub fn focus_popup() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub fn prepare_popup(auto_dismiss: bool) -> Result<()> {
+pub fn prepare_popup(auto_dismiss: bool, pinned: bool) -> Result<()> {
     if !is_hyprland() {
         return Ok(());
     }
@@ -93,17 +94,15 @@ end
 "#
         ));
     }
-    if auto_dismiss {
-        script.push_str(&format!(
-            "altumflow_popup_owner = {}\naltumflow_popup_class = {:?}\n{}",
-            std::process::id(),
-            APP_ID,
-            include_str!("hyprland_popup.lua")
-        ));
-    }
-    if script.is_empty() {
-        return Ok(());
-    }
+    script.push_str(&format!(
+        "altumflow_popup_pin_policy = altumflow_popup_pin_policy or {{}}\n\
+         altumflow_popup_pin_policy.owner = {}\naltumflow_popup_pin_policy.class = {:?}\n\
+         altumflow_popup_pin_policy.auto_dismiss = {auto_dismiss}\n\
+         altumflow_popup_pin_policy.pinned = {pinned}\n",
+        std::process::id(),
+        APP_ID,
+    ));
+    script.push_str(include_str!("hyprland_popup.lua"));
     // Omarchy recreates its Lua state on reload. Check its registration before
     // opening each popup so the workspace rule keeps excluding Altumflow.
     let output = std::process::Command::new("hyprctl")
@@ -117,8 +116,40 @@ end
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn prepare_popup(_auto_dismiss: bool) -> Result<()> {
+pub fn prepare_popup(_auto_dismiss: bool, _pinned: bool) -> Result<()> {
     Ok(())
+}
+
+pub fn set_popup_pinned(pinned: bool, auto_dismiss: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if is_hyprland() {
+        let script = format!(
+            "local policy = altumflow_popup_pin_policy; if not policy or not policy.apply_pin then return false end; policy.pinned = {pinned}; return policy.apply_pin()"
+        );
+        let apply = || -> Result<bool> {
+            let output = std::process::Command::new("hyprctl")
+                .args(["repl", &script])
+                .output()
+                .context("Could not run hyprctl")?;
+            Ok(output.status.success() && output.stdout.trim_ascii() == b"true")
+        };
+        if !apply()? {
+            // A compositor configuration reload may have removed the popup policy.
+            prepare_popup(auto_dismiss, pinned)?;
+            if !apply()? {
+                bail!("Hyprland did not change the translation popup pin");
+            }
+        }
+        return Ok(());
+    }
+    if env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
+        desktop
+            .split(':')
+            .any(|name| name.eq_ignore_ascii_case("KDE"))
+    }) {
+        return block_on(kwin::set_popup_pinned(pinned));
+    }
+    bail!("This compositor does not support changing the translation popup's stacking order")
 }
 
 #[derive(Clone, Copy)]
