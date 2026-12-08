@@ -1,5 +1,8 @@
 use std::{cell::Cell, rc::Rc, time::Instant};
 
+#[cfg(test)]
+mod tests;
+
 use gpui::{
     AnyWindowHandle, App, Bounds, ClipboardItem, Context, Entity, KeyBinding, MouseButton, Pixels,
     SharedString, Size, Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,

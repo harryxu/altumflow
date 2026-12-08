@@ -28,6 +28,7 @@ use crate::{
 use bing::BingSettings;
 use general::GeneralSettings;
 use google::{GooglePanel, GoogleSettings, GoogleSettingsChanged};
+use preferences::ConfigFile;
 
 const SETTINGS_ID: &str = "io.github.harryxu.Altumflow.Settings";
 
@@ -60,22 +61,35 @@ pub struct AppSettings {
 
 impl AppSettings {
     pub fn load(cx: &mut Context<Self>) -> Self {
-        let google = cx.new(GoogleSettings::load);
+        Self::with_config(ConfigFile::new(), cx)
+    }
+
+    fn with_config(config: ConfigFile, cx: &mut Context<Self>) -> Self {
+        let google = cx.new(|cx| GoogleSettings::load(config.clone(), cx));
         cx.subscribe(&google, |_, _, _: &GoogleSettingsChanged, cx| {
             cx.emit(ProviderChanged(Provider::Google));
         })
         .detach();
-        let bing = cx.new(|_| BingSettings::load());
+        let bing = cx.new(|_| BingSettings::load(config.clone()));
         cx.subscribe(&bing, |_, _, event: &ProviderChanged, cx| {
             cx.emit(ProviderChanged(event.0));
         })
         .detach();
         Self {
             bing,
-            general: cx.new(GeneralSettings::load),
+            general: cx.new(|_| GeneralSettings::load(config)),
             google,
             window: Rc::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(backend: Arc<dyn TranslationBackend>, cx: &mut Context<Self>) -> Self {
+        let settings = Self::with_config(ConfigFile::default(), cx);
+        settings
+            .bing
+            .update(cx, |bing, _| bing.use_test_backend(backend));
+        settings
     }
 
     pub fn provider_enabled(&self, provider: Provider, cx: &App) -> bool {

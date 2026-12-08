@@ -72,8 +72,7 @@ pub(super) struct GoogleSettings {
 }
 
 impl GoogleSettings {
-    pub(super) fn load(cx: &mut Context<Self>) -> Self {
-        let preferences = ConfigFile::new();
+    pub(super) fn load(preferences: ConfigFile, cx: &mut Context<Self>) -> Self {
         let config = preferences.load();
         let saved = &config["translators"]["google"];
         let enabled = saved["enabled"].as_bool().unwrap_or(true);

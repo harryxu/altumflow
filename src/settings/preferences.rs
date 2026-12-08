@@ -6,6 +6,7 @@ use std::{
 
 use serde_json::{Map, Value, json};
 
+#[derive(Clone, Default)]
 pub(crate) struct ConfigFile(Option<PathBuf>);
 
 impl ConfigFile {

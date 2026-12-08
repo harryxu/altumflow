@@ -14,7 +14,7 @@ use super::{ProviderChanged, heading, preferences::ConfigFile};
 
 pub(super) struct BingSettings {
     enabled: bool,
-    backend: Arc<BingBackend>,
+    backend: Arc<dyn TranslationBackend>,
     preferences: ConfigFile,
     save_failed: bool,
 }
@@ -22,8 +22,7 @@ pub(super) struct BingSettings {
 impl EventEmitter<ProviderChanged> for BingSettings {}
 
 impl BingSettings {
-    pub(super) fn load() -> Self {
-        let preferences = ConfigFile::new();
+    pub(super) fn load(preferences: ConfigFile) -> Self {
         let enabled = preferences.load()["translators"]["bing"]["enabled"]
             .as_bool()
             .unwrap_or(false);
@@ -35,13 +34,18 @@ impl BingSettings {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn use_test_backend(&mut self, backend: Arc<dyn TranslationBackend>) {
+        self.enabled = true;
+        self.backend = backend;
+    }
+
     pub(super) fn is_enabled(&self) -> bool {
         self.enabled
     }
 
     pub(super) fn backend(&self) -> Option<Arc<dyn TranslationBackend>> {
-        self.enabled
-            .then(|| self.backend.clone() as Arc<dyn TranslationBackend>)
+        self.enabled.then(|| self.backend.clone())
     }
 
     pub(super) fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {

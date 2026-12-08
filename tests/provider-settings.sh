@@ -423,17 +423,8 @@ if ! jq -e '.rect.width == 520 and .rect.height == 560' <<<"$reopened" >/dev/nul
     exit 1
 fi
 
-# Escape dismisses the open language menu before dismissing the window.
+# Submit from the reopened popup through the native language menu.
 sleep .2
-click_label "$reopened" "Chinese"
-screen_text "$reopened" | rg -qi 'Japanese'
-wtype -s 150 -k Escape
-sleep .2
-test -n "$(window "$popup_id")"
-if screen_text "$reopened" | rg -qi 'Japanese'; then
-    echo "The target language menu stayed open after Escape" >&2
-    exit 1
-fi
 click_label "$reopened" "Chinese"
 click_label "$reopened" "Japanese"
 click_window "$reopened" 55 70

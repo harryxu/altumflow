@@ -26,8 +26,7 @@ pub(super) struct GeneralSettings {
 }
 
 impl GeneralSettings {
-    pub(super) fn load(_: &mut Context<Self>) -> Self {
-        let file = ConfigFile::new();
+    pub(super) fn load(file: ConfigFile) -> Self {
         let font_size = file.load()["appearance"]["font_size"]
             .as_u64()
             .and_then(|size| u16::try_from(size).ok())
