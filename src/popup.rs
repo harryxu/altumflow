@@ -451,6 +451,27 @@ impl Popup {
         select
     }
 
+    fn swap_languages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut preferences = self.preferences.get();
+        let Some(source) = preferences.source else {
+            return;
+        };
+        preferences.source = Some(preferences.target);
+        preferences.target = source;
+        self.preferences.set(preferences);
+
+        self.source_language.update(cx, |select, cx| {
+            select.set_selected_value(&preferences.source, window, cx);
+        });
+        self.target_language.update(cx, |select, cx| {
+            select.set_selected_value(&Some(preferences.target), window, cx);
+        });
+
+        self.clear_results();
+        self.submit_source(window, cx);
+        cx.notify();
+    }
+
     fn provider_card(&self, provider: Provider, cx: &Context<Self>) -> impl IntoElement {
         let index = provider.index();
         let expanded = self.preferences.get().expanded[index];
@@ -576,6 +597,7 @@ impl Popup {
                     .value(source_text)
                     .into_any_element()
             });
+        let has_source_language = self.preferences.get().source.is_some();
         let languages = div()
             .flex()
             .items_center()
@@ -587,7 +609,21 @@ impl Popup {
                     .flex_1()
                     .min_w(px(0.)),
             )
-            .child(Icon::new(IconName::ArrowRight).text_color(theme.muted_foreground))
+            .child(
+                Button::new("swap-languages")
+                    .icon(AssetIconName::ArrowLeftRight)
+                    .ghost()
+                    .accessibility_label("Swap languages")
+                    .tooltip(if has_source_language {
+                        "Swap languages"
+                    } else {
+                        "Choose a source language to swap"
+                    })
+                    .disabled(!has_source_language)
+                    .on_click(cx.listener(|popup, _, window, cx| {
+                        popup.swap_languages(window, cx);
+                    })),
+            )
             .child(
                 Select::new(&self.target_language)
                     .id("target-language")
