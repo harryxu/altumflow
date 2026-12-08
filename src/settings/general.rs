@@ -1,3 +1,5 @@
+use std::{fs, path::Path, process::Command};
+
 use gpui::{
     Context, FontWeight, Pixels, Window,
     base::Selectable,
@@ -20,6 +22,7 @@ pub(super) struct GeneralSettings {
     font_size: u16,
     file: PreferenceFile,
     save_failed: bool,
+    open_directory_failed: bool,
 }
 
 impl GeneralSettings {
@@ -35,6 +38,7 @@ impl GeneralSettings {
             font_size,
             file,
             save_failed: false,
+            open_directory_failed: false,
         }
     }
 
@@ -52,6 +56,25 @@ impl GeneralSettings {
             .save(&serde_json::json!({"font_size": self.font_size}))
             .is_err();
         cx.notify();
+    }
+
+    fn open_config_directory(&mut self, cx: &mut Context<Self>) {
+        let directory = self.file.directory().map(Path::to_path_buf);
+        let open = cx.background_executor().spawn(async move {
+            directory.is_some_and(|directory| {
+                fs::create_dir_all(&directory)
+                    .and_then(|()| Command::new("xdg-open").arg(directory).status())
+                    .is_ok_and(|status| status.success())
+            })
+        });
+        cx.spawn(async move |settings, cx| {
+            let opened = open.await;
+            let _ = settings.update(cx, |settings, cx| {
+                settings.open_directory_failed = !opened;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 
@@ -90,6 +113,28 @@ impl Render for GeneralSettings {
                         panel.child(Alert::warning(
                             "font-size-save",
                             "The font size is active for this session. Could not save it for next time.",
+                        ))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("open-config-directory")
+                            .outline()
+                            .small()
+                            .label("Open configuration folder")
+                            .on_click(cx.listener(|settings, _, _, cx| {
+                                settings.open_config_directory(cx);
+                            })),
+                    )
+                    .when(self.open_directory_failed, |panel| {
+                        panel.child(Alert::warning(
+                            "config-directory-open",
+                            "Could not open the configuration folder.",
                         ))
                     }),
             )

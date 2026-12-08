@@ -1,4 +1,7 @@
-use std::{env, fs, io, path::PathBuf};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+};
 
 use serde_json::Value;
 
@@ -18,6 +21,10 @@ impl PreferenceFile {
     pub(super) fn load(&self) -> Option<Value> {
         let contents = fs::read(self.0.as_ref()?).ok()?;
         serde_json::from_slice(&contents).ok()
+    }
+
+    pub(super) fn directory(&self) -> Option<&Path> {
+        self.0.as_deref()?.parent()
     }
 
     pub(super) fn save(&self, value: &Value) -> io::Result<()> {
