@@ -25,7 +25,7 @@ use crate::{
     ui::SelectOption,
 };
 
-use super::preferences::PreferenceFile;
+use super::preferences::ConfigFile;
 
 const GOOGLE_CREDENTIAL: &str = "io.github.harryxu.Altumflow/google-cloud-translation";
 const API_LIBRARY: &str = "https://console.cloud.google.com/apis/library/translate.googleapis.com";
@@ -62,7 +62,7 @@ impl EventEmitter<GoogleSettingsChanged> for GoogleSettings {}
 pub(super) struct GoogleSettings {
     enabled: bool,
     mode: Mode,
-    preferences: PreferenceFile,
+    preferences: ConfigFile,
     preferences_save_failed: bool,
     google: Option<Arc<GoogleBackend>>,
     key_is_persistent: bool,
@@ -73,8 +73,9 @@ pub(super) struct GoogleSettings {
 
 impl GoogleSettings {
     pub(super) fn load(cx: &mut Context<Self>) -> Self {
-        let preferences = PreferenceFile::new("google.json");
-        let saved = preferences.load().unwrap_or_default();
+        let preferences = ConfigFile::new();
+        let config = preferences.load();
+        let saved = &config["translators"]["google"];
         let enabled = saved["enabled"].as_bool().unwrap_or(true);
         let mode = if saved["mode"].as_str() == Some(Mode::Free.key()) {
             Mode::Free
@@ -156,10 +157,13 @@ impl GoogleSettings {
         }
         self.preferences_save_failed = self
             .preferences
-            .save(&serde_json::json!({
-                "enabled": self.enabled,
-                "mode": self.mode.key(),
-            }))
+            .save_section(
+                &["translators", "google"],
+                serde_json::json!({
+                    "enabled": self.enabled,
+                    "mode": self.mode.key(),
+                }),
+            )
             .is_err();
         if previous != self.enabled.then_some(self.mode) {
             cx.emit(GoogleSettingsChanged);

@@ -69,7 +69,7 @@ fn main() -> Result<()> {
             cx.spawn(async move |cx| {
                 let _instance = instance;
                 let dimensions = Rc::new(Cell::new(size(px(520.), px(508.))));
-                let preferences = Rc::new(Cell::new(PopupPreferences::default()));
+                let preferences = Rc::new(Cell::new(PopupPreferences::load()));
                 let mut popup: Option<(AnyWindowHandle, WeakEntity<Popup>)> = None;
                 let mut selection = Selection::default();
                 while let Ok(command) = receiver.recv().await {

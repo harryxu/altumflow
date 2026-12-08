@@ -29,11 +29,11 @@ hl.window_rule({
 
 On KDE Plasma, an app-specific window rule can set **Initial placement** to **Centered**.
 
-The popup fills the editable source field and translates it when a new Wayland selection is available. With no new selection, it opens with an empty, focused source field. Selecting the same text again makes it available for translation again. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The target defaults to Chinese. The popup shows a result section for each configured provider. Editing the source text leaves existing translations visible. Press Enter to submit your edits to the expanded providers. Reopening a provider section displays its cached translation when available. The language choices and expansion state last for the resident session.
+The popup fills the editable source field and translates it when a new Wayland selection is available. With no new selection, it opens with an empty, focused source field. Selecting the same text again makes it available for translation again. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The target defaults to Chinese. The popup shows a result section for each configured provider. Editing the source text leaves existing translations visible. Press Enter to submit your edits to the expanded providers. Reopening a provider section displays its cached translation when available. Language choices last for the resident session. Each provider section restores its last expanded or collapsed state across restarts.
 
 ## Settings
 
-Click the gear in the translation popup to open Settings. In **General**, choose a font size for the source text and translated text. The change applies immediately and is saved for the next launch.
+Click the gear in the translation popup to open Settings. In **General**, choose a font size for the source text and translated text. The change applies immediately and is saved for the next launch. Use **Open configuration folder** to find `config.yml`. The file groups font size under `appearance` and provider preferences under `translators`. On startup, Altumflow imports legacy JSON settings when `config.yml` is absent.
 
 ### Google Translate
 

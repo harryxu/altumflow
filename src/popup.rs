@@ -23,7 +23,7 @@ use gpui::{
 
 use crate::{
     desktop::{APP_ID, MAX_SOURCE_BYTES},
-    settings::{AppSettings, ProviderChanged},
+    settings::{AppSettings, ProviderChanged, preferences::ConfigFile},
     translation::{Language, Provider},
     ui::{SelectOption, follow_system_appearance, window_title},
 };
@@ -42,12 +42,35 @@ pub struct PopupPreferences {
     expanded: [bool; Provider::ALL.len()],
 }
 
-impl Default for PopupPreferences {
-    fn default() -> Self {
+impl PopupPreferences {
+    pub fn load() -> Self {
+        let saved = ConfigFile::new().load();
+        let mut expanded = [true; Provider::ALL.len()];
+        for provider in Provider::ALL {
+            if let Some(value) =
+                saved["translators"][Self::provider_key(provider)]["expanded"].as_bool()
+            {
+                expanded[provider.index()] = value;
+            }
+        }
         Self {
             source: None,
             target: Language::Chinese,
-            expanded: [true; Provider::ALL.len()],
+            expanded,
+        }
+    }
+
+    fn save_expanded(provider: Provider, expanded: bool) -> std::io::Result<()> {
+        ConfigFile::new().save_section(
+            &["translators", Self::provider_key(provider)],
+            serde_json::json!({ "expanded": expanded }),
+        )
+    }
+
+    fn provider_key(provider: Provider) -> &'static str {
+        match provider {
+            Provider::Google => "google",
+            Provider::Bing => "bing",
         }
     }
 }
@@ -312,6 +335,9 @@ impl Popup {
         }
         preferences.expanded[index] = expanded;
         self.preferences.set(preferences);
+        if let Err(error) = PopupPreferences::save_expanded(provider, expanded) {
+            eprintln!("Could not save the translation provider panel state: {error}");
+        }
         if preferences.expanded[index]
             && matches!(
                 self.results[index],

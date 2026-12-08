@@ -10,12 +10,12 @@ use gpui::{
 
 use crate::translation::{Provider, TranslationBackend, bing::BingBackend};
 
-use super::{ProviderChanged, heading, preferences::PreferenceFile};
+use super::{ProviderChanged, heading, preferences::ConfigFile};
 
 pub(super) struct BingSettings {
     enabled: bool,
     backend: Arc<BingBackend>,
-    preferences: PreferenceFile,
+    preferences: ConfigFile,
     save_failed: bool,
 }
 
@@ -23,10 +23,9 @@ impl EventEmitter<ProviderChanged> for BingSettings {}
 
 impl BingSettings {
     pub(super) fn load() -> Self {
-        let preferences = PreferenceFile::new("bing.json");
-        let enabled = preferences
-            .load()
-            .and_then(|saved| saved["enabled"].as_bool())
+        let preferences = ConfigFile::new();
+        let enabled = preferences.load()["translators"]["bing"]["enabled"]
+            .as_bool()
             .unwrap_or(false);
         Self {
             enabled,
@@ -49,7 +48,10 @@ impl BingSettings {
         self.enabled = enabled;
         self.save_failed = self
             .preferences
-            .save(&serde_json::json!({"enabled": self.enabled}))
+            .save_section(
+                &["translators", "bing"],
+                serde_json::json!({"enabled": self.enabled}),
+            )
             .is_err();
         cx.emit(ProviderChanged(Provider::Bing));
         cx.notify();

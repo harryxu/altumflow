@@ -1,7 +1,7 @@
 mod bing;
 mod general;
 mod google;
-mod preferences;
+pub(crate) mod preferences;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -60,6 +60,9 @@ pub struct AppSettings {
 
 impl AppSettings {
     pub fn load(cx: &mut Context<Self>) -> Self {
+        if let Err(error) = preferences::ConfigFile::new().migrate() {
+            eprintln!("Could not migrate the configuration files: {error}");
+        }
         let google = cx.new(GoogleSettings::load);
         cx.subscribe(&google, |_, _, _: &GoogleSettingsChanged, cx| {
             cx.emit(ProviderChanged(Provider::Google));

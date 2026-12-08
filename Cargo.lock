@@ -152,6 +152,7 @@ dependencies = [
  "futures-lite",
  "gpui-kit",
  "rustix",
+ "serde-saphyr",
  "serde_json",
  "url",
  "wayland-client",

@@ -13,24 +13,23 @@ use gpui::{
     px,
 };
 
-use super::preferences::PreferenceFile;
+use super::preferences::ConfigFile;
 
 const DEFAULT_FONT_SIZE: u16 = 20;
 const FONT_SIZES: [(u16, &str); 4] = [(16, "16 px"), (20, "20 px"), (24, "24 px"), (28, "28 px")];
 
 pub(super) struct GeneralSettings {
     font_size: u16,
-    file: PreferenceFile,
+    file: ConfigFile,
     save_failed: bool,
     open_directory_failed: bool,
 }
 
 impl GeneralSettings {
     pub(super) fn load(_: &mut Context<Self>) -> Self {
-        let file = PreferenceFile::new("appearance.json");
-        let font_size = file
-            .load()
-            .and_then(|value| value["font_size"].as_u64())
+        let file = ConfigFile::new();
+        let font_size = file.load()["appearance"]["font_size"]
+            .as_u64()
             .and_then(|size| u16::try_from(size).ok())
             .filter(|size| FONT_SIZES.iter().any(|(option, _)| option == size))
             .unwrap_or(DEFAULT_FONT_SIZE);
@@ -53,7 +52,10 @@ impl GeneralSettings {
         self.font_size = font_size;
         self.save_failed = self
             .file
-            .save(&serde_json::json!({"font_size": self.font_size}))
+            .save_section(
+                &["appearance"],
+                serde_json::json!({"font_size": self.font_size}),
+            )
             .is_err();
         cx.notify();
     }

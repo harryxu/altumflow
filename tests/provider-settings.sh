@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run on a 1280x720 or larger output in a disposable Sway session.
-# Requires a mouse or virtual pointer, wtype, jq, ripgrep, grim, tesseract, and wl-clipboard.
+# Requires a mouse or virtual pointer, wtype, jq, Python 3 with PyYAML, ripgrep, grim, tesseract, and wl-clipboard.
 set -euo pipefail
 
 app="$(realpath "${1:-target/release/altumflow}")"
@@ -43,6 +43,11 @@ cat >"$fixture/bin/xdg-open" <<'SCRIPT'
 printf '%s\n' "$1" >"$ALTUMFLOW_TEST_DIR/opened-url"
 SCRIPT
 chmod +x "$fixture/bin/"*
+mkdir -p "$fixture/config/altumflow"
+printf '%s\n' '{"font_size":20}' >"$fixture/config/altumflow/appearance.json"
+printf '%s\n' '{"enabled":true,"mode":"cloud"}' >"$fixture/config/altumflow/google.json"
+printf '%s\n' '{"enabled":false}' >"$fixture/config/altumflow/bing.json"
+printf '%s\n' '{"expanded":{"google":true,"bing":true}}' >"$fixture/config/altumflow/popup.json"
 run=(env ALTUMFLOW_KEEP_POPUP_OPEN=1 "PATH=$fixture/bin:$PATH" "DBUS_SESSION_BUS_ADDRESS=unix:path=$fixture/no-session-bus" ALTUMFLOW_NO_PORTAL=1
     "ALTUMFLOW_TEST_DIR=$fixture" "XDG_CONFIG_HOME=$fixture/config" "XDG_RUNTIME_DIR=$fixture/runtime"
     "WAYLAND_DISPLAY=$display" "$app")
@@ -91,6 +96,10 @@ capture_window() {
 screen_text() {
     capture_window "$1" | tesseract stdin stdout --psm 11 2>/dev/null
 }
+config_json() {
+    python3 -c 'import json, sys, yaml; json.dump(yaml.safe_load(sys.stdin), sys.stdout)' \
+        <"$fixture/config/altumflow/config.yml"
+}
 # Find controls by their visible labels so changes to component spacing do not
 # obscure failures in the provider workflow.
 label_position() {
@@ -134,9 +143,9 @@ click_label() {
 }
 click_switch() {
     local position x y
-    position="$(label_position "$1" "$2")" || { echo "Switch not found: $2" >&2; return 1; }
+    position="$(label_position "$1" "$2" 150)" || { echo "Switch not found: $2" >&2; return 1; }
     read -r x y <<<"$position"
-    click_window "$1" "$(( $(jq .rect.width <<<"$1") - 47 ))" "$y"
+    click_window "$1" 206 "$y"
     sleep .15
 }
 
@@ -162,6 +171,14 @@ await_closed() {
 
 popup_id=io.github.harryxu.Altumflow
 popup="$(await_window "$popup_id")"
+config_json | jq -e '
+    .appearance.font_size == 20
+    and .translators.google == {enabled: true, mode: "cloud", expanded: true}
+    and .translators.bing == {enabled: false, expanded: true}
+' >/dev/null
+for name in appearance google bing popup; do
+    test ! -e "$fixture/config/altumflow/$name.json"
+done
 sleep .25
 if screen_text "$popup" | rg -qi 'Google Translate|Microsoft Translator'; then
     echo "An unconfigured provider was visible" >&2
@@ -253,12 +270,14 @@ fi
 
 # Reopening the provider card restores its result without sending the same text again.
 click_label "$popup" "Google Translate"
+config_json | jq -e '.translators.google.expanded == false and .translators.bing.expanded' >/dev/null
 sleep .15
 if screen_text "$popup" | rg -qi 'Confirmed cloud result'; then
     echo "The provider result stayed visible after collapsing" >&2
     exit 1
 fi
 click_label "$popup" "Google Translate"
+config_json | jq -e '.translators.google.expanded and .translators.google.mode == "cloud"' >/dev/null
 sleep .25
 screen_text "$popup" | rg -qi 'Confirmed cloud result'
 if [[ "$(cat "$fixture/requests")" != cloud ]]; then
@@ -272,7 +291,7 @@ swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
 click_label "$settings" "General" 150
 click_label "$settings" "28 px"
 sleep .15
-jq -e '.font_size == 28' "$fixture/config/altumflow/appearance.json" >/dev/null
+config_json | jq -e '.appearance.font_size == 28' >/dev/null
 swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 # Moving over the popup keeps the settings window from covering it on pointer-follow setups.
 read -r x y < <(jq -r '.rect | "\(.x + 50) \(.y + 60)"' <<<"$popup")
@@ -289,7 +308,7 @@ test "$(wc -l <"$fixture/requests")" -eq 1
 # Disabling a configured provider hides its result and blocks subsequent submissions.
 swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
 click_label "$settings" "Google Translate" 150
-click_switch "$settings" "Enable Google Translate"
+click_switch "$settings" "Google Translate"
 swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 click_window "$popup" 50 60
 wtype -k Return
@@ -312,10 +331,10 @@ if rg -qi 'Save API key|Set up Google Cloud' <<<"$rendered"; then
     echo "Cloud configuration was visible in free mode" >&2
     exit 1
 fi
-jq -e '.enabled == false and .mode == "free"' "$fixture/config/altumflow/google.json" >/dev/null
+config_json | jq -e '.translators.google | .enabled == false and .mode == "free"' >/dev/null
 test "$(cat "$fixture/requests")" = cloud
 
-click_switch "$settings" "Enable Google Translate"
+click_switch "$settings" "Google Translate"
 swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 for ((i=0; i<20; i++)); do
     rendered="$(screen_text "$popup")"
@@ -371,9 +390,8 @@ test "$(cat "$fixture/requests")" = $'cloud\nfree\ncloud\ncloud'
 swaymsg "[con_id=$(jq .id <<<"$settings")] focus" >/dev/null
 click_label "$settings" "Bing Translator" 150
 sleep .2
-screen_text "$settings" | rg -qi 'Enable Bing Translator'
-click_switch "$settings" "Enable Bing Translator"
-jq -e '.enabled == true' "$fixture/config/altumflow/bing.json" >/dev/null
+click_switch "$settings" "Bing Translator"
+config_json | jq -e '.translators.bing.enabled == true' >/dev/null
 swaymsg "[con_id=$(jq .id <<<"$popup")] focus" >/dev/null
 swaymsg "[con_id=$(jq .id <<<"$popup")] resize set width 520 px height 560 px" >/dev/null
 sleep .2
