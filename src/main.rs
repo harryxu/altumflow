@@ -52,6 +52,14 @@ fn main() -> Result<()> {
                 eprintln!("compositor={}", cx.compositor_name());
             }
             gpui::init(cx);
+            let text_system = cx.text_system().clone();
+            cx.background_executor()
+                .spawn(async move {
+                    // GPUI Kit measures an empty indent when first wrapping the
+                    // source textarea. Warm that font fallback during startup.
+                    gpui::WindowTextSystem::new(text_system).layout_line("", px(14.), &[], None);
+                })
+                .detach();
             Popup::bind_keys(cx);
             settings::bind_keys(cx);
             let settings = cx.new(AppSettings::load);
