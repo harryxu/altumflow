@@ -51,15 +51,6 @@ fn main() -> Result<()> {
     if env::var_os("ALTUMFLOW_NO_PORTAL").is_none() {
         desktop::register_shortcut(sender.clone());
     }
-    // Keep the SVG file available to the tray host until the app exits.
-    let tray_icon = desktop::tray::prepare_symbolic_icon()
-        .inspect_err(|error| eprintln!("Could not prepare the symbolic tray icon. {error:#}"))
-        .ok();
-    let icon_theme_path = tray_icon
-        .as_ref()
-        .map(|directory| directory.path().to_string_lossy().into_owned())
-        .unwrap_or_default();
-
     gpui::application()
         .with_assets(gpui::assets::AllAssets)
         .with_quit_mode(QuitMode::Explicit)
@@ -81,7 +72,7 @@ fn main() -> Result<()> {
             let settings = cx.new(AppSettings::load);
             cx.background_executor()
                 .spawn(async move {
-                    if let Err(error) = desktop::tray::run(sender, icon_theme_path).await {
+                    if let Err(error) = desktop::tray::run(sender).await {
                         eprintln!("Could not start the Altumflow tray icon. {error:#}");
                     }
                 })
