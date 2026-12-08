@@ -11,7 +11,21 @@ cargo build --release --locked
 ./target/release/altumflow translate
 ```
 
-`altumflow translate` opens the popup with an empty source field for manual input. Use `altumflow translate -s` to read the current selection and fill the source field. Bind that command to a global shortcut for selection translation, using the absolute executable path if it is outside your desktop's search path. Altumflow also attempts to register a **Translate selection** action with the Global Shortcuts portal. Use one binding for the action. Set `ALTUMFLOW_NO_PORTAL=1` when starting the instance if you use a command binding and want to skip portal registration. `altumflow serve` starts the resident instance.
+### Command-line usage
+
+| Command | What it does |
+| --- | --- |
+| `altumflow translate` | Opens the popup with an empty source field for manual input. |
+| `altumflow translate -s` | Opens the popup and fills the source field with the current Wayland selection, if available. |
+| `altumflow serve` | Starts the resident process without opening the popup. Running `altumflow` with no arguments does the same thing. |
+| `altumflow quit` | Stops the resident process. |
+| `altumflow --help` | Prints command-line help. |
+
+Use `./target/release/altumflow` if you built from source and the binary is outside your shell's search path.
+
+Altumflow attempts to register a **Translate selection** action through the Global Shortcuts portal. If you set up your own desktop shortcut, bind it to `altumflow translate -s` and use the absolute path if needed. Set `ALTUMFLOW_NO_PORTAL=1` when starting Altumflow to skip portal registration and use only the desktop binding.
+
+### Popup behavior
 
 The app ID is `io.github.harryxu.Altumflow`. On Omarchy with Hyprland, Altumflow registers its floating rule at runtime before opening the popup. The rule leaves placement to the desktop and lets the popup reopen at its last size. The title bar moves the popup and the lower-right corner resizes it. Altumflow remembers the size until the resident process exits.
 
@@ -58,7 +72,7 @@ Select **Bing Translator** in the Settings sidebar and turn on **Enable Bing Tra
 
 The source field and each completed translation have a Copy button below their text.
 
-`altumflow quit` stops the resident process. Set `ALTUMFLOW_TRACE=1` when starting it to log the time from handling a trigger to starting the popup render. This is a local diagnostic that precedes compositor presentation.
+Set `ALTUMFLOW_TRACE=1` when starting Altumflow to log the time from handling a trigger to starting the popup render. This is a local diagnostic that precedes compositor presentation.
 
 The desktop validation criteria are in [ADR 0003](docs/adr/0003-show-the-popup-before-cloud-translation-completes.md).
 
