@@ -1,22 +1,46 @@
 use std::{fs, path::Path, process::Command};
 
 use gpui::{
-    Context, FontWeight, Pixels, Window,
+    App, Context, Entity, FontWeight, Pixels,
     base::Selectable,
     component::{
         ActiveTheme, Sizable,
         alert::Alert,
         button::{Button, ButtonGroup},
+        group_box::{GroupBox, GroupBoxVariants},
     },
     div,
     prelude::*,
     px,
 };
 
-use super::preferences::ConfigFile;
+use super::{matches_query, preferences::ConfigFile};
 
 const DEFAULT_FONT_SIZE: u16 = 20;
 const FONT_SIZES: [(u16, &str); 4] = [(16, "16 px"), (20, "20 px"), (24, "24 px"), (28, "28 px")];
+
+const FONT_SIZE_KEYWORDS: &[&str] = &[
+    "General",
+    "Appearance",
+    "Font size",
+    "Applies to source and translated text.",
+    "text",
+    "16 px",
+    "20 px",
+    "24 px",
+    "28 px",
+];
+
+const CONFIG_FOLDER_KEYWORDS: &[&str] = &[
+    "General",
+    "Configuration",
+    "Configuration folder",
+    "Open configuration folder",
+    "Open the directory where Altumflow stores its configuration files.",
+    "config",
+    "directory",
+    "files",
+];
 
 pub(super) struct GeneralSettings {
     font_size: u16,
@@ -77,67 +101,121 @@ impl GeneralSettings {
         })
         .detach();
     }
-}
+    pub(super) fn has_match(query: &str) -> bool {
+        Self::matches_font_size(query) || Self::matches_config_folder(query)
+    }
 
-impl Render for GeneralSettings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn matches_font_size(query: &str) -> bool {
+        matches_query(query, FONT_SIZE_KEYWORDS)
+    }
+
+    fn matches_config_folder(query: &str) -> bool {
+        matches_query(query, CONFIG_FOLDER_KEYWORDS)
+    }
+
+    pub(super) fn render_panel(
+        entity: &Entity<Self>,
+        query: &str,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let size = self.font_size;
+        let state = entity.read(cx);
+        let size = state.font_size;
+        let save_failed = state.save_failed;
+        let open_directory_failed = state.open_directory_failed;
+        let show_font_size = Self::matches_font_size(query);
+        let show_config_folder = Self::matches_config_folder(query);
+
         div()
+            .id("general-settings")
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(super::heading("General"))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Font size"))
-                    .child(div().text_color(muted).child("Applies to source and translated text."))
-                    .child(
-                        ButtonGroup::new("font-sizes")
-                            .small()
-                            .children(FONT_SIZES.map(|(option, label)| {
-                                Button::new(("font-size", usize::from(option)))
-                                    .label(label)
-                                    .accessibility_label(format!("Font size {label}"))
-                                    .selected(size == option)
-                            }))
-                            .on_click(cx.listener(|settings, indices: &Vec<usize>, _, cx| {
-                                if let Some(&index) = indices.first() {
-                                    settings.select_font_size(FONT_SIZES[index].0, cx);
-                                }
-                            })),
-                    )
-                    .when(self.save_failed, |panel| {
-                        panel.child(Alert::warning(
-                            "font-size-save",
-                            "The font size is active for this session. Could not save it for next time.",
-                        ))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(8.))
-                    .child(
-                        Button::new("open-config-directory")
-                            .outline()
-                            .small()
-                            .label("Open configuration folder")
-                            .on_click(cx.listener(|settings, _, _, cx| {
-                                settings.open_config_directory(cx);
-                            })),
-                    )
-                    .when(self.open_directory_failed, |panel| {
-                        panel.child(Alert::warning(
-                            "config-directory-open",
-                            "Could not open the configuration folder.",
-                        ))
-                    }),
-            )
+            .when(show_font_size, |panel| {
+                let entity = entity.clone();
+                panel.child(
+                    GroupBox::new()
+                        .id("general-appearance")
+                        .outline()
+                        .title("Appearance")
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child("Font size"))
+                                .child(
+                                    div()
+                                        .text_color(muted)
+                                        .child("Applies to source and translated text."),
+                                )
+                                .child(
+                                    ButtonGroup::new("font-sizes")
+                                        .small()
+                                        .children(FONT_SIZES.map(|(option, label)| {
+                                            Button::new(("font-size", usize::from(option)))
+                                                .label(label)
+                                                .accessibility_label(format!("Font size {label}"))
+                                                .selected(size == option)
+                                        }))
+                                        .on_click(move |indices: &Vec<usize>, _, cx| {
+                                            if let Some(&index) = indices.first() {
+                                                entity.update(cx, |settings, cx| {
+                                                    settings
+                                                        .select_font_size(FONT_SIZES[index].0, cx);
+                                                });
+                                            }
+                                        }),
+                                )
+                                .when(save_failed, |group| {
+                                    group.child(Alert::warning(
+                                        "font-size-save",
+                                        "The font size is active for this session. Could not save it for next time.",
+                                    ))
+                                }),
+                        ),
+                )
+            })
+            .when(show_config_folder, |panel| {
+                let entity = entity.clone();
+                panel.child(
+                    GroupBox::new()
+                        .id("general-configuration")
+                        .outline()
+                        .title("Configuration")
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("Configuration folder"),
+                                )
+                                .child(div().text_color(muted).child(
+                                    "Open the directory where Altumflow stores its configuration files.",
+                                ))
+                                .child(
+                                    Button::new("open-config-directory")
+                                        .outline()
+                                        .small()
+                                        .label("Open configuration folder")
+                                        .on_click(move |_, _, cx| {
+                                            entity.update(cx, |settings, cx| {
+                                                settings.open_config_directory(cx);
+                                            });
+                                        }),
+                                )
+                                .when(open_directory_failed, |group| {
+                                    group.child(Alert::warning(
+                                        "config-directory-open",
+                                        "Could not open the configuration folder.",
+                                    ))
+                                }),
+                        ),
+                )
+            })
     }
 }

@@ -9,16 +9,20 @@ use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight,
     KeyBinding, Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
     component::{
-        IconName, Sizable, TitleBar,
+        ActiveTheme, Icon, IconName, Sizable, TitleBar,
         button::{Button, ButtonVariants},
+        empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
+        h_resizable,
+        input::{Escape, Input, InputEvent, InputState},
         label::Label,
+        resizable_panel,
         scroll::ScrollableElement,
         sidebar::{Sidebar, SidebarCollapsible, SidebarMenu, SidebarMenuItem},
         switch::Switch,
     },
     div,
     prelude::*,
-    px, size,
+    px, relative, size,
 };
 
 use crate::{
@@ -132,9 +136,30 @@ impl AppSettings {
             return Task::ready(true);
         }
         state.opening.set(true);
+        let open = Self::open_window(settings, state.clone(), cx);
+        cx.spawn(async move |_| {
+            let result = open.await;
+            state.opening.set(false);
+            match result {
+                Ok((handle, _)) => {
+                    state.handle.set(Some(handle));
+                    true
+                }
+                Err(error) => {
+                    eprintln!("Could not open Altumflow Settings. {error}");
+                    false
+                }
+            }
+        })
+    }
+
+    fn open_window(
+        settings: Entity<Self>,
+        window_state: Rc<WindowState>,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<SettingsWindow>)>> {
         let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
-        let window_state = state.clone();
-        let open = gpui::open_window(
+        gpui::open_window(
             WindowOptions {
                 app_id: Some(SETTINGS_ID.to_owned()),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -155,12 +180,26 @@ impl AppSettings {
                 cx.new(|cx| {
                     follow_system_appearance(window, cx);
                     let google = cx.new(|cx| GooglePanel::new(credentials.clone(), window, cx));
+                    let search_input = cx.new(|cx| {
+                        InputState::new(window, cx)
+                            .placeholder("Search settings...")
+                            .default_value("")
+                    });
+                    cx.subscribe(&search_input, |_, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                    cx.observe(&general, |_, _, cx| cx.notify()).detach();
                     cx.observe(&credentials, |_, _, cx| cx.notify()).detach();
+                    cx.observe(&google, |_, _, cx| cx.notify()).detach();
                     cx.observe(&bing, |_, _, cx| cx.notify()).detach();
                     let focus_handle = cx.focus_handle();
                     focus_handle.focus(window, cx);
                     SettingsWindow {
                         selected: Section::General,
+                        search_input,
                         focus_handle,
                         general,
                         google_settings: credentials,
@@ -170,21 +209,7 @@ impl AppSettings {
                     }
                 })
             },
-        );
-        cx.spawn(async move |_| {
-            let result = open.await;
-            state.opening.set(false);
-            match result {
-                Ok((handle, _)) => {
-                    state.handle.set(Some(handle));
-                    true
-                }
-                Err(error) => {
-                    eprintln!("Could not open Altumflow Settings. {error}");
-                    false
-                }
-            }
-        })
+        )
     }
 }
 
@@ -201,10 +226,18 @@ impl Section {
             Self::Provider(provider) => 1 + provider.index(),
         }
     }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Provider(provider) => provider.name(),
+        }
+    }
 }
 
 struct SettingsWindow {
     selected: Section,
+    search_input: Entity<InputState>,
     focus_handle: FocusHandle,
     general: Entity<GeneralSettings>,
     google_settings: Entity<GoogleSettings>,
@@ -224,86 +257,164 @@ impl SettingsWindow {
         self.selected = section;
         cx.notify();
     }
+
+    fn provider_matches(&self, provider: Provider, query: &str, cx: &App) -> bool {
+        match provider {
+            Provider::Google => GooglePanel::has_match(&self.google, query, cx),
+            Provider::Bing => BingSettings::has_match(query),
+        }
+    }
 }
 
 impl Render for SettingsWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sidebar = Sidebar::new("settings-sidebar")
-            .collapsible(SidebarCollapsible::None)
-            .w(px(240.))
-            .child(
-                SidebarMenu::new()
-                    .child(
-                        SidebarMenuItem::new("General")
-                            .id("general")
-                            .icon(IconName::Settings)
-                            .active(self.selected == Section::General)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.select(Section::General, cx);
-                            })),
-                    )
-                    .child(
-                        SidebarMenuItem::new("Translation Providers")
-                            .id("translation-providers")
-                            .icon(IconName::Globe)
-                            .default_open(true)
-                            .click_to_toggle(true)
-                            .children(Provider::ALL.map(|provider| {
-                                let enabled = match provider {
-                                    Provider::Google => self.google_settings.read(cx).is_enabled(),
-                                    Provider::Bing => self.bing.read(cx).is_enabled(),
-                                };
-                                let google_settings = self.google_settings.clone();
-                                let bing = self.bing.clone();
-                                SidebarMenuItem::new(provider.name())
-                                    .id(("provider", provider.index()))
-                                    .active(self.selected == Section::Provider(provider))
-                                    .on_click(cx.listener(move |view, _, _, cx| {
-                                        view.select(Section::Provider(provider), cx);
-                                    }))
-                                    .suffix(move |_, _| {
-                                        let google_settings = google_settings.clone();
-                                        let bing = bing.clone();
-                                        Switch::new(("provider-enabled", provider.index()))
-                                            .small()
-                                            .checked(enabled)
-                                            .accessibility_label(format!(
-                                                "Enable {}",
-                                                provider.name()
-                                            ))
-                                            .on_change(move |enabled, _, cx| {
-                                                cx.stop_propagation();
-                                                match provider {
-                                                    Provider::Google => {
-                                                        google_settings.update(
-                                                            cx,
-                                                            |settings, cx| {
-                                                                settings.set_enabled(*enabled, cx);
-                                                            },
-                                                        );
-                                                    }
-                                                    Provider::Bing => {
-                                                        bing.update(cx, |settings, cx| {
-                                                            settings.set_enabled(*enabled, cx);
-                                                        });
-                                                    }
-                                                }
-                                            })
-                                    })
-                            })),
-                    ),
-            );
-        let content = div()
-            .id(("settings-page", self.selected.id()))
-            .flex_1()
-            .min_w(px(0.))
-            .p(px(24.))
-            .child(match self.selected {
-                Section::General => self.general.clone().into_any_element(),
-                Section::Provider(Provider::Google) => self.google.clone().into_any_element(),
-                Section::Provider(Provider::Bing) => self.bing.clone().into_any_element(),
+        let query = self.search_input.read(cx).value();
+        let general_matches = GeneralSettings::has_match(&query);
+        let matching_providers: Vec<Provider> = Provider::ALL
+            .into_iter()
+            .filter(|&provider| self.provider_matches(provider, &query, cx))
+            .collect();
+
+        let is_visible = |section: Section| match section {
+            Section::General => general_matches,
+            Section::Provider(provider) => matching_providers.contains(&provider),
+        };
+        let effective_selected = if is_visible(self.selected) {
+            Some(self.selected)
+        } else if general_matches {
+            Some(Section::General)
+        } else {
+            matching_providers.first().copied().map(Section::Provider)
+        };
+
+        let search_header = div()
+            .w_full()
+            .on_action({
+                let search_input = self.search_input.clone();
+                move |_: &Escape, window, cx| {
+                    if search_input.read(cx).value().is_empty() {
+                        cx.propagate();
+                        return;
+                    }
+                    search_input.update(cx, |input, cx| input.clean(window, cx));
+                }
             })
-            .overflow_y_scrollbar();
+            .child(
+                Input::new(&self.search_input)
+                    .prefix(IconName::Search)
+                    .cleanable(true)
+                    .aria_label("Search settings"),
+            );
+
+        let mut sidebar_menu = SidebarMenu::new();
+        if general_matches {
+            sidebar_menu = sidebar_menu.child(
+                SidebarMenuItem::new("General")
+                    .id("general")
+                    .icon(IconName::Settings)
+                    .active(effective_selected == Some(Section::General))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.select(Section::General, cx);
+                    })),
+            );
+        }
+        if !matching_providers.is_empty() {
+            sidebar_menu = sidebar_menu.child(
+                SidebarMenuItem::new("Translation Providers")
+                    .id("translation-providers")
+                    .icon(IconName::Globe)
+                    .default_open(true)
+                    .click_to_toggle(true)
+                    .children(matching_providers.iter().copied().map(|provider| {
+                        let enabled = match provider {
+                            Provider::Google => self.google_settings.read(cx).is_enabled(),
+                            Provider::Bing => self.bing.read(cx).is_enabled(),
+                        };
+                        let google_settings = self.google_settings.clone();
+                        let bing = self.bing.clone();
+                        SidebarMenuItem::new(provider.name())
+                            .id(("provider", provider.index()))
+                            .active(effective_selected == Some(Section::Provider(provider)))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.select(Section::Provider(provider), cx);
+                            }))
+                            .suffix(move |_, _| {
+                                let google_settings = google_settings.clone();
+                                let bing = bing.clone();
+                                Switch::new(("provider-enabled", provider.index()))
+                                    .small()
+                                    .checked(enabled)
+                                    .accessibility_label(format!("Enable {}", provider.name()))
+                                    .on_change(move |enabled, _, cx| {
+                                        cx.stop_propagation();
+                                        match provider {
+                                            Provider::Google => {
+                                                google_settings.update(cx, |settings, cx| {
+                                                    settings.set_enabled(*enabled, cx);
+                                                });
+                                            }
+                                            Provider::Bing => {
+                                                bing.update(cx, |settings, cx| {
+                                                    settings.set_enabled(*enabled, cx);
+                                                });
+                                            }
+                                        }
+                                    })
+                            })
+                    })),
+            );
+        }
+
+        let sidebar = Sidebar::new("settings-sidebar")
+            .w(relative(1.))
+            .border_0()
+            .collapsible(SidebarCollapsible::None)
+            .header(search_header)
+            .child(sidebar_menu);
+
+        let content = match effective_selected {
+            Some(section) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .px(px(24.))
+                        .py(px(16.))
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(heading(section.title())),
+                )
+                .child(
+                    div()
+                        .id(("settings-page", section.id()))
+                        .flex_1()
+                        .min_h(px(0.))
+                        .min_w(px(0.))
+                        .p(px(24.))
+                        .child(match section {
+                            Section::General => {
+                                GeneralSettings::render_panel(&self.general, &query, cx)
+                                    .into_any_element()
+                            }
+                            Section::Provider(Provider::Google) => {
+                                GooglePanel::render_panel(&self.google, &query, cx)
+                                    .into_any_element()
+                            }
+                            Section::Provider(Provider::Bing) => {
+                                BingSettings::render_panel(&self.bing, &query, cx)
+                                    .into_any_element()
+                            }
+                        })
+                        .overflow_y_scrollbar(),
+                )
+                .into_any_element(),
+            None => div()
+                .id("settings-no-results")
+                .size_full()
+                .child(render_no_results())
+                .into_any_element(),
+        };
 
         div()
             .id("settings")
@@ -314,7 +425,14 @@ impl Render for SettingsWindow {
             .flex_col()
             .text_size(px(14.))
             .line_height(px(21.))
-            .on_action(|_: &CloseSettings, window, _| window.remove_window())
+            .on_action(cx.listener(|view, _: &CloseSettings, window, cx| {
+                if !view.search_input.read(cx).value().is_empty() {
+                    view.search_input
+                        .update(cx, |input, cx| input.clean(window, cx));
+                    return;
+                }
+                window.remove_window();
+            }))
             .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
             .child(
@@ -335,13 +453,45 @@ impl Render for SettingsWindow {
             )
             .child(
                 div()
-                    .flex()
                     .flex_1()
                     .min_h(px(0.))
-                    .child(sidebar)
-                    .child(content),
+                    .w_full()
+                    .child(
+                        h_resizable("settings-layout")
+                            .child(
+                                resizable_panel()
+                                    .size(px(240.))
+                                    .size_range(px(180.)..px(360.))
+                                    .child(sidebar),
+                            )
+                            .child(resizable_panel().child(content)),
+                    ),
             )
     }
+}
+
+pub(super) fn matches_query(query: &str, haystacks: &[&str]) -> bool {
+    let query = query.trim();
+    if query.is_empty() {
+        return true;
+    }
+    let query = query.to_lowercase();
+    haystacks
+        .iter()
+        .any(|text| text.to_lowercase().contains(&query))
+}
+
+fn render_no_results() -> impl IntoElement {
+    Empty::new().size_full().header(
+        EmptyHeader::new()
+            .media(
+                EmptyMedia::new()
+                    .with_variant(EmptyMediaVariant::Icon)
+                    .child(Icon::new(IconName::Search)),
+            )
+            .title(EmptyTitle::new().child("No matching settings"))
+            .description(EmptyDescription::new().child("Try a different search term.")),
+    )
 }
 
 fn heading(label: &'static str) -> impl IntoElement {
@@ -350,3 +500,6 @@ fn heading(label: &'static str) -> impl IntoElement {
         .line_height(px(29.))
         .font_weight(FontWeight::SEMIBOLD)
 }
+
+#[cfg(test)]
+mod tests;

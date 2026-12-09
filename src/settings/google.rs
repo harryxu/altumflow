@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
 use gpui::{
-    Context, Entity, EventEmitter, FontWeight, Window,
+    App, Context, Entity, EventEmitter, Window,
     base::Disableable,
     component::{
         ActiveTheme, IndexPath, Sizable,
         alert::Alert,
         button::{Button, ButtonVariants},
+        group_box::{GroupBox, GroupBoxVariants},
         input::{Input, InputEvent, InputState},
         select::{Select, SelectEvent, SelectState},
-        separator::Separator,
     },
     div,
     prelude::*,
@@ -19,17 +19,51 @@ use gpui::{
 use crate::{
     desktop::MAX_SOURCE_BYTES,
     translation::{
-        Provider, TranslationBackend,
+        TranslationBackend,
         google::{FreeGoogleBackend, GoogleBackend},
     },
     ui::SelectOption,
 };
 
-use super::preferences::ConfigFile;
+use super::{matches_query, preferences::ConfigFile};
 
 const GOOGLE_CREDENTIAL: &str = "io.github.harryxu.Altumflow/google-cloud-translation";
 const API_LIBRARY: &str = "https://console.cloud.google.com/apis/library/translate.googleapis.com";
 const CREDENTIALS: &str = "https://console.cloud.google.com/apis/credentials";
+
+const API_MODE_KEYWORDS: &[&str] = &[
+    "Google Translate",
+    "Translation Providers",
+    "API mode",
+    "Google Cloud Translation API",
+    "Free Google Translate API",
+    "Uses an unofficial Google Translate endpoint. No API key is required.",
+    "mode",
+    "endpoint",
+];
+
+const CLOUD_KEY_KEYWORDS: &[&str] = &[
+    "Google Translate",
+    "Translation Providers",
+    "Google Cloud API key",
+    "API key",
+    "Save API key",
+    "Remove API key",
+    "credentials",
+    "keyring",
+    "cloud",
+];
+
+const CLOUD_SETUP_KEYWORDS: &[&str] = &[
+    "Google Translate",
+    "Translation Providers",
+    "Set up Google Cloud",
+    "Open Cloud Translation API",
+    "Open Google Cloud Credentials",
+    "billing",
+    "project",
+    "setup",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -321,9 +355,31 @@ impl GooglePanel {
 }
 
 impl GooglePanel {
-    fn cloud_settings(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn has_match(entity: &Entity<Self>, query: &str, cx: &App) -> bool {
+        let mode = entity.read(cx).credentials.read(cx).mode;
+        Self::matches_api_mode(query)
+            || (mode == Mode::Cloud
+                && (Self::matches_cloud_key(query) || Self::matches_cloud_setup(query)))
+    }
+
+    fn matches_api_mode(query: &str) -> bool {
+        matches_query(query, API_MODE_KEYWORDS)
+    }
+
+    fn matches_cloud_key(query: &str) -> bool {
+        matches_query(query, CLOUD_KEY_KEYWORDS)
+    }
+
+    fn matches_cloud_setup(query: &str) -> bool {
+        matches_query(query, CLOUD_SETUP_KEYWORDS)
+    }
+
+    fn cloud_key_group(entity: &Entity<Self>, cx: &App) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let settings = self.credentials.read(cx);
+        let panel = entity.read(cx);
+        let key_input = panel.key_input.clone();
+        let credentials = panel.credentials.clone();
+        let settings = credentials.read(cx);
         let configured = settings.google.is_some();
         let busy = settings.busy;
         let status = if busy {
@@ -335,28 +391,31 @@ impl GooglePanel {
                 "No API key configured."
             })
         };
-        div()
-            .id("google-cloud-settings")
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        let save_entity = entity.clone();
+
+        GroupBox::new()
+            .id("google-cloud-key")
+            .outline()
+            .title("Google Cloud API key")
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Google Cloud API key"))
                     .child(
-                        Input::new(&self.key_input)
+                        Input::new(&key_input)
                             .aria_label("Google Cloud API key")
                             .on_paste({
-                                let input = self.key_input.clone();
+                                let input = key_input.clone();
                                 move |clipboard, window, cx| {
-                                    let Some(text) = clipboard.text() else { return false };
+                                    let Some(text) = clipboard.text() else {
+                                        return false;
+                                    };
                                     let key = text.replace(['\r', '\n'], "");
                                     input.update(cx, |input, cx| {
-                                        let available = MAX_SOURCE_BYTES
-                                            .saturating_sub(input.value().len() - input.selected_range().len());
+                                        let available = MAX_SOURCE_BYTES.saturating_sub(
+                                            input.value().len() - input.selected_range().len(),
+                                        );
                                         let end = key.floor_char_boundary(key.len().min(available));
                                         input.replace(&key[..end], window, cx);
                                     });
@@ -376,83 +435,117 @@ impl GooglePanel {
                                     .primary()
                                     .small()
                                     .disabled(busy)
-                                    .on_click(cx.listener(|view, _, window, cx| view.save(window, cx))),
+                                    .on_click(move |_, window, cx| {
+                                        save_entity.update(cx, |view, cx| view.save(window, cx));
+                                    }),
                             )
                             .when(configured, |row| {
+                                let credentials = credentials.clone();
                                 row.child(
                                     Button::new("remove-key")
                                         .label("Remove API key")
                                         .small()
                                         .disabled(busy)
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            view.credentials.update(cx, GoogleSettings::remove)
-                                        })),
+                                        .on_click(move |_, _, cx| {
+                                            credentials.update(cx, GoogleSettings::remove);
+                                        }),
                                 )
                             }),
                     ),
             )
-            .child(Separator::horizontal())
+    }
+
+    fn cloud_setup_group(cx: &App) -> impl IntoElement + use<> {
+        let muted = cx.theme().muted_foreground;
+        GroupBox::new()
+            .id("google-cloud-setup")
+            .outline()
+            .title("Set up Google Cloud")
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Set up Google Cloud"))
+                    .child(div().text_color(muted).child(
+                        "1. Select or create a Google Cloud project, enable billing, then enable Cloud Translation.",
+                    ))
+                    .child(setup_link(
+                        "enable-translation",
+                        "Open Cloud Translation API",
+                        API_LIBRARY,
+                    ))
+                    .child(div().text_color(muted).child(
+                        "2. In Credentials, choose Create credentials, then API key. Restrict the key to Cloud Translation API.",
+                    ))
+                    .child(setup_link(
+                        "create-key",
+                        "Open Google Cloud Credentials",
+                        CREDENTIALS,
+                    ))
                     .child(
-                        div().text_color(muted).child(
-                            "1. Select or create a Google Cloud project, enable billing, then enable Cloud Translation.",
-                        ),
-                    )
-                    .child(setup_link("enable-translation", "Open Cloud Translation API", API_LIBRARY))
-                    .child(
-                        div().text_color(muted).child(
-                            "2. In Credentials, choose Create credentials, then API key. Restrict the key to Cloud Translation API.",
-                        ),
-                    )
-                    .child(setup_link("create-key", "Open Google Cloud Credentials", CREDENTIALS))
-                    .child(div().text_color(muted).child("3. Paste the API key above and save it.")),
+                        div()
+                            .text_color(muted)
+                            .child("3. Paste the API key above and save it."),
+                    ),
             )
     }
-}
 
-impl Render for GooglePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_panel(
+        entity: &Entity<Self>,
+        query: &str,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let settings = self.credentials.read(cx);
+        let panel = entity.read(cx);
+        let mode_select = panel.mode.clone();
+        let settings = panel.credentials.read(cx);
         let mode = settings.mode;
+        let preferences_save_failed = settings.preferences_save_failed;
+
+        let show_api_mode = Self::matches_api_mode(query);
+        let show_cloud_key = mode == Mode::Cloud && Self::matches_cloud_key(query);
+        let show_cloud_setup = mode == Mode::Cloud && Self::matches_cloud_setup(query);
+
         div()
             .id("google-settings")
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .child(super::heading(Provider::Google.name()))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("API mode"))
-                    .child(
-                        Select::new(&self.mode)
-                            .id("google-mode")
-                            .accessibility_label("API mode"),
-                    ),
-            )
-            .when(settings.preferences_save_failed, |panel| {
-                panel.child(Alert::warning(
-                    "google-save",
-                    "The changes apply to this session. Could not save them for next time.",
-                ))
-            })
-            .when(mode == Mode::Cloud, |panel| {
-                panel.child(self.cloud_settings(cx))
-            })
-            .when(mode == Mode::Free, |panel| {
+            .gap(px(20.))
+            .when(show_api_mode, |panel| {
                 panel.child(
-                    div().text_color(muted).child(
-                        "Uses an unofficial Google Translate endpoint. No API key is required.",
-                    ),
+                    GroupBox::new()
+                        .id("google-api-mode")
+                        .outline()
+                        .title("API mode")
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .child(
+                                    Select::new(&mode_select)
+                                        .id("google-mode")
+                                        .accessibility_label("API mode"),
+                                )
+                                .when(mode == Mode::Free, |group| {
+                                    group.child(div().text_color(muted).child(
+                                        "Uses an unofficial Google Translate endpoint. No API key is required.",
+                                    ))
+                                })
+                                .when(preferences_save_failed, |group| {
+                                    group.child(Alert::warning(
+                                        "google-save",
+                                        "The changes apply to this session. Could not save them for next time.",
+                                    ))
+                                }),
+                        ),
                 )
+            })
+            .when(show_cloud_key, |panel| {
+                panel.child(Self::cloud_key_group(entity, cx))
+            })
+            .when(show_cloud_setup, |panel| {
+                panel.child(Self::cloud_setup_group(cx))
             })
     }
 }

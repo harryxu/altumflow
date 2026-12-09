@@ -1,8 +1,12 @@
 use std::sync::Arc;
 
 use gpui::{
-    Context, EventEmitter, Window,
-    component::{ActiveTheme, alert::Alert},
+    App, Context, Entity, EventEmitter,
+    component::{
+        ActiveTheme,
+        alert::Alert,
+        group_box::{GroupBox, GroupBoxVariants},
+    },
     div,
     prelude::*,
     px,
@@ -10,7 +14,15 @@ use gpui::{
 
 use crate::translation::{Provider, TranslationBackend, bing::BingBackend};
 
-use super::{ProviderChanged, heading, preferences::ConfigFile};
+use super::{ProviderChanged, matches_query, preferences::ConfigFile};
+
+const BING_KEYWORDS: &[&str] = &[
+    "Bing Translator",
+    "Translation Providers",
+    "Connection",
+    "No API key required.",
+    "bing",
+];
 
 pub(super) struct BingSettings {
     enabled: bool,
@@ -60,22 +72,37 @@ impl BingSettings {
         cx.emit(ProviderChanged(Provider::Bing));
         cx.notify();
     }
-}
+    pub(super) fn has_match(query: &str) -> bool {
+        matches_query(query, BING_KEYWORDS)
+    }
 
-impl Render for BingSettings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_panel(
+        entity: &Entity<Self>,
+        query: &str,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
+        let save_failed = entity.read(cx).save_failed;
+        let show_connection = Self::has_match(query);
         div()
+            .id("bing-settings")
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .child(heading(Provider::Bing.name()))
-            .child(div().text_color(muted).child("No API key required."))
-            .when(self.save_failed, |panel| {
-                panel.child(Alert::warning(
-                    "bing-save",
-                    "Could not save the Bing Translator preference.",
-                ))
+            .gap(px(20.))
+            .when(show_connection, |panel| {
+                panel.child(
+                    GroupBox::new()
+                        .id("bing-connection")
+                        .outline()
+                        .title("Connection")
+                        .child(div().text_color(muted).child("No API key required."))
+                        .when(save_failed, |group| {
+                            group.child(Alert::warning(
+                                "bing-save",
+                                "Could not save the Bing Translator preference.",
+                            ))
+                        }),
+                )
             })
     }
 }
