@@ -395,7 +395,7 @@ impl Popup {
                     popup.results[provider.index()] = match result {
                         Ok(translated) => ProviderResult::Ready(cx.new(|cx| {
                             TextareaState::new(window, cx)
-                                .auto_grow(1, 4)
+                                .auto_grow(1, usize::MAX)
                                 .default_value(translated.text)
                         })),
                         Err(error) => ProviderResult::Failed(error),
@@ -680,6 +680,11 @@ impl Popup {
             .filter(|&provider| settings.backend(provider, cx).is_some())
             .peekable();
         let no_available_providers = providers.peek().is_none();
+        let source = div()
+            .flex_shrink_0()
+            .px(px(10.))
+            .pt(px(8.))
+            .child(source);
         let scroll = div()
             .id("translation-scroll")
             .flex_1()
@@ -692,7 +697,6 @@ impl Popup {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(source)
                     .child(languages)
                     .children(providers.map(|provider| self.provider_card(provider, cx)))
                     .when(no_available_providers, |content| {
@@ -815,6 +819,7 @@ impl Popup {
                 self.pin_warning
                     .map(|warning| Alert::warning("pin-warning", warning)),
             )
+            .child(source)
             .child(scroll)
     }
 }
