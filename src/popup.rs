@@ -28,7 +28,7 @@ use gpui::{
 use crate::{
     desktop::{self, APP_ID, MAX_SOURCE_BYTES},
     settings::{AppSettings, ProviderChanged, preferences::ConfigFile},
-    translation::{Language, Provider},
+    translation::{Language, Provider, TranslationError},
     ui::{SelectOption, follow_system_appearance},
 };
 
@@ -77,6 +77,7 @@ impl PopupPreferences {
         match provider {
             Provider::Google => "google",
             Provider::Bing => "bing",
+            Provider::Ecdict => "ecdict",
         }
     }
 }
@@ -89,7 +90,7 @@ enum ProviderResult {
     Empty,
     Loading(Task<()>),
     Ready(Entity<TextareaState>),
-    Failed(&'static str),
+    Failed(TranslationError),
 }
 
 pub struct Popup {
@@ -238,7 +239,28 @@ impl Popup {
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = AppSettings::open(self.settings.clone(), cx);
+        self.open_settings_task(AppSettings::open(self.settings.clone(), cx), window, cx);
+    }
+
+    fn open_provider_settings(
+        &mut self,
+        provider: Provider,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_task(
+            AppSettings::open_provider(self.settings.clone(), provider, cx),
+            window,
+            cx,
+        );
+    }
+
+    fn open_settings_task(
+        &self,
+        open: Task<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn_in(window, async move |popup, cx| {
             if open.await {
                 let _ = popup.update_in(cx, |popup, window, _| {
@@ -376,7 +398,7 @@ impl Popup {
                                 .auto_grow(1, 4)
                                 .default_value(translated.text)
                         })),
-                        Err(message) => ProviderResult::Failed(message),
+                        Err(error) => ProviderResult::Failed(error),
                     };
                     cx.notify();
                 });
@@ -498,8 +520,26 @@ impl Popup {
                         .value(text.read(cx).value()),
                 )
                 .into_any_element(),
-            ProviderResult::Failed(message) => {
-                Alert::error("translation-error", *message).into_any_element()
+            ProviderResult::Failed(error) => {
+                let mut content = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(Alert::error("translation-error", error.message()));
+                if error.is_configuration() {
+                    content = content.child(
+                        div().flex().justify_end().child(
+                            Button::new(("provider-config-settings", index))
+                                .small()
+                                .outline()
+                                .label("Settings")
+                                .on_click(cx.listener(move |popup, _, window, cx| {
+                                    popup.open_provider_settings(provider, window, cx);
+                                })),
+                        ),
+                    );
+                }
+                content.into_any_element()
             }
             ProviderResult::Loading(task) => {
                 // The owned task keeps the request alive until it completes or is replaced.

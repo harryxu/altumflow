@@ -19,7 +19,7 @@ use gpui::{
 use crate::{
     desktop::MAX_SOURCE_BYTES,
     translation::{
-        TranslationBackend,
+        TranslationBackend, UnconfiguredBackend,
         google::{FreeGoogleBackend, GoogleBackend},
     },
     ui::SelectOption,
@@ -166,10 +166,16 @@ impl GoogleSettings {
             return None;
         }
         match self.mode {
-            Mode::Cloud => self
-                .google
-                .clone()
-                .map(|backend| backend as Arc<dyn TranslationBackend>),
+            Mode::Cloud => Some(
+                self.google
+                    .clone()
+                    .map(|backend| backend as Arc<dyn TranslationBackend>)
+                    .unwrap_or_else(|| {
+                        Arc::new(UnconfiguredBackend(
+                            "Enter your Google Cloud API key in Settings.",
+                        ))
+                    }),
+            ),
             Mode::Free => Some(Arc::new(FreeGoogleBackend::new())),
         }
     }

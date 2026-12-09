@@ -10,7 +10,7 @@ async fn open_settings(
         bind_keys(cx);
         let settings = cx.new(|cx| AppSettings::with_config(ConfigFile::default(), cx));
         let state = settings.read(cx).window.clone();
-        let open = AppSettings::open_window(settings.clone(), state, cx);
+        let open = AppSettings::open_window(settings.clone(), state, Section::General, cx);
         (settings, open)
     });
     let (handle, view) = open.await.unwrap();
@@ -143,4 +143,53 @@ async fn sidebar_provider_switch_remains_interactive(cx: &mut TestAppContext) {
 
     let toggled = cx.update(|cx| settings.read(cx).provider_enabled(Provider::Bing, cx));
     assert_eq!(toggled, !initial);
+}
+
+#[gpui::test]
+async fn ecdict_panel_shows_language_note_and_database_states(cx: &mut TestAppContext) {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-settings-ecdict-{unique}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("stardict.db");
+
+    let (handle, view, settings) = open_settings(cx).await;
+    cx.update(|cx| {
+        let ecdict = settings.read(cx).ecdict.clone();
+        ecdict.update(cx, |ecdict, cx| {
+            ecdict.set_db_path_for_test(Some(db_path.clone()), cx);
+        });
+    });
+
+    type_search(handle, &view, "ecdict", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("provider-enabled", Provider::Ecdict.index())).is_some());
+        assert!(window.try_find("ecdict-download").is_some());
+        assert!(window.try_find("ecdict-delete").is_none());
+    })
+    .unwrap();
+
+    std::fs::write(&db_path, b"fixture-db").unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("ecdict-download").is_none());
+        assert!(window.try_find("ecdict-redownload").is_some());
+        assert!(window.try_find("ecdict-delete").is_some());
+        window.click("ecdict-delete", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert!(!db_path.exists());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("ecdict-download").is_some());
+        assert!(window.try_find("ecdict-delete").is_none());
+    })
+    .unwrap();
+
+    let _ = std::fs::remove_dir_all(dir);
 }

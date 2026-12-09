@@ -1,4 +1,5 @@
 mod bing;
+mod ecdict;
 mod general;
 mod google;
 pub(crate) mod preferences;
@@ -30,6 +31,7 @@ use crate::{
     ui::{follow_system_appearance, window_title},
 };
 use bing::BingSettings;
+use ecdict::EcdictSettings;
 use general::GeneralSettings;
 use google::{GooglePanel, GoogleSettings, GoogleSettingsChanged};
 use preferences::ConfigFile;
@@ -60,6 +62,7 @@ pub struct AppSettings {
     general: Entity<GeneralSettings>,
     google: Entity<GoogleSettings>,
     bing: Entity<BingSettings>,
+    ecdict: Entity<EcdictSettings>,
     window: Rc<WindowState>,
 }
 
@@ -79,8 +82,14 @@ impl AppSettings {
             cx.emit(ProviderChanged(event.0));
         })
         .detach();
+        let ecdict = cx.new(|_| EcdictSettings::load(config.clone()));
+        cx.subscribe(&ecdict, |_, _, event: &ProviderChanged, cx| {
+            cx.emit(ProviderChanged(event.0));
+        })
+        .detach();
         Self {
             bing,
+            ecdict,
             general: cx.new(|_| GeneralSettings::load(config)),
             google,
             window: Rc::default(),
@@ -100,6 +109,7 @@ impl AppSettings {
         match provider {
             Provider::Google => self.google.read(cx).is_enabled(),
             Provider::Bing => self.bing.read(cx).is_enabled(),
+            Provider::Ecdict => self.ecdict.read(cx).is_enabled(),
         }
     }
 
@@ -107,6 +117,7 @@ impl AppSettings {
         match provider {
             Provider::Google => self.google.read(cx).backend(),
             Provider::Bing => self.bing.read(cx).backend(),
+            Provider::Ecdict => self.ecdict.read(cx).backend(),
         }
     }
 
@@ -124,19 +135,34 @@ impl AppSettings {
     }
 
     pub fn open(settings: Entity<Self>, cx: &mut App) -> Task<bool> {
+        Self::open_section(settings, Section::General, cx)
+    }
+
+    pub fn open_provider(settings: Entity<Self>, provider: Provider, cx: &mut App) -> Task<bool> {
+        Self::open_section(settings, Section::Provider(provider), cx)
+    }
+
+    fn open_section(settings: Entity<Self>, section: Section, cx: &mut App) -> Task<bool> {
         let state = settings.read(cx).window.clone();
         if state.opening.get() {
             return Task::ready(false);
         }
         if let Some(handle) = state.handle.get()
             && handle
-                .update(cx, |_, window, _| window.activate_window())
+                .update(cx, |view, window, cx| {
+                    if let Ok(settings_window) = view.downcast::<SettingsWindow>() {
+                        settings_window.update(cx, |settings_window, cx| {
+                            settings_window.select(section, cx);
+                        });
+                    }
+                    window.activate_window();
+                })
                 .is_ok()
         {
             return Task::ready(true);
         }
         state.opening.set(true);
-        let open = Self::open_window(settings, state.clone(), cx);
+        let open = Self::open_window(settings, state.clone(), section, cx);
         cx.spawn(async move |_| {
             let result = open.await;
             state.opening.set(false);
@@ -156,6 +182,7 @@ impl AppSettings {
     fn open_window(
         settings: Entity<Self>,
         window_state: Rc<WindowState>,
+        initial_section: Section,
         cx: &mut App,
     ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<SettingsWindow>)>> {
         let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
@@ -177,6 +204,7 @@ impl AppSettings {
                 let general = settings.general.clone();
                 let credentials = settings.google.clone();
                 let bing = settings.bing.clone();
+                let ecdict = settings.ecdict.clone();
                 cx.new(|cx| {
                     follow_system_appearance(window, cx);
                     let google = cx.new(|cx| GooglePanel::new(credentials.clone(), window, cx));
@@ -195,16 +223,18 @@ impl AppSettings {
                     cx.observe(&credentials, |_, _, cx| cx.notify()).detach();
                     cx.observe(&google, |_, _, cx| cx.notify()).detach();
                     cx.observe(&bing, |_, _, cx| cx.notify()).detach();
+                    cx.observe(&ecdict, |_, _, cx| cx.notify()).detach();
                     let focus_handle = cx.focus_handle();
                     focus_handle.focus(window, cx);
                     SettingsWindow {
-                        selected: Section::General,
+                        selected: initial_section,
                         search_input,
                         focus_handle,
                         general,
                         google_settings: credentials,
                         google,
                         bing,
+                        ecdict,
                         window_state,
                     }
                 })
@@ -243,6 +273,7 @@ struct SettingsWindow {
     google_settings: Entity<GoogleSettings>,
     google: Entity<GooglePanel>,
     bing: Entity<BingSettings>,
+    ecdict: Entity<EcdictSettings>,
     window_state: Rc<WindowState>,
 }
 
@@ -262,6 +293,7 @@ impl SettingsWindow {
         match provider {
             Provider::Google => GooglePanel::has_match(&self.google, query, cx),
             Provider::Bing => BingSettings::has_match(query),
+            Provider::Ecdict => EcdictSettings::has_match(query),
         }
     }
 }
@@ -329,9 +361,11 @@ impl Render for SettingsWindow {
                         let enabled = match provider {
                             Provider::Google => self.google_settings.read(cx).is_enabled(),
                             Provider::Bing => self.bing.read(cx).is_enabled(),
+                            Provider::Ecdict => self.ecdict.read(cx).is_enabled(),
                         };
                         let google_settings = self.google_settings.clone();
                         let bing = self.bing.clone();
+                        let ecdict = self.ecdict.clone();
                         SidebarMenuItem::new(provider.name())
                             .id(("provider", provider.index()))
                             .active(effective_selected == Some(Section::Provider(provider)))
@@ -341,6 +375,7 @@ impl Render for SettingsWindow {
                             .suffix(move |_, _| {
                                 let google_settings = google_settings.clone();
                                 let bing = bing.clone();
+                                let ecdict = ecdict.clone();
                                 Switch::new(("provider-enabled", provider.index()))
                                     .small()
                                     .checked(enabled)
@@ -355,6 +390,11 @@ impl Render for SettingsWindow {
                                             }
                                             Provider::Bing => {
                                                 bing.update(cx, |settings, cx| {
+                                                    settings.set_enabled(*enabled, cx);
+                                                });
+                                            }
+                                            Provider::Ecdict => {
+                                                ecdict.update(cx, |settings, cx| {
                                                     settings.set_enabled(*enabled, cx);
                                                 });
                                             }
@@ -403,6 +443,10 @@ impl Render for SettingsWindow {
                             }
                             Section::Provider(Provider::Bing) => {
                                 BingSettings::render_panel(&self.bing, &query, cx)
+                                    .into_any_element()
+                            }
+                            Section::Provider(Provider::Ecdict) => {
+                                EcdictSettings::render_panel(&self.ecdict, &query, cx)
                                     .into_any_element()
                             }
                         })

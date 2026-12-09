@@ -1,5 +1,5 @@
 use super::{
-    Language, Translation, TranslationBackend,
+    Language, Translation, TranslationBackend, TranslationError,
     http::{self, RequestError},
 };
 
@@ -37,7 +37,7 @@ impl TranslationBackend for GoogleBackend {
         source: &str,
         source_language: Option<Language>,
         target: Language,
-    ) -> Result<Translation, &'static str> {
+    ) -> Result<Translation, TranslationError> {
         let mut body =
             serde_json::json!({"q": source, "target": language_code(target), "format": "text"});
         if let Some(language) = source_language {
@@ -46,7 +46,9 @@ impl TranslationBackend for GoogleBackend {
 
         let body = body.to_string();
         if body.len() > 100_000 {
-            return Err("The source text is too long for Google Translate.");
+            return Err(TranslationError::Runtime(
+                "The source text is too long for Google Translate.",
+            ));
         }
 
         let config = format!(
@@ -73,17 +75,27 @@ impl TranslationBackend for GoogleBackend {
                 .map(|text| Translation {
                     text: decode_entities(text),
                 })
-                .ok_or("Google returned an invalid translation response."),
-            b"403" if rate_limited => Err("Google's translation quota or rate limit was reached."),
-            b"400" if key_rejected => {
-                Err("Google denied access. Check the API key and Cloud Translation setup.")
-            }
-            b"401" | b"403" => {
-                Err("Google denied access. Check the API key and Cloud Translation setup.")
-            }
-            b"429" => Err("Google's translation quota or rate limit was reached."),
-            b"413" => Err("The source text is too long for Google Translate."),
-            _ => Err("Google Translate could not complete the request."),
+                .ok_or(TranslationError::Runtime(
+                    "Google returned an invalid translation response.",
+                )),
+            b"403" if rate_limited => Err(TranslationError::Runtime(
+                "Google's translation quota or rate limit was reached.",
+            )),
+            b"400" if key_rejected => Err(TranslationError::Configuration(
+                "Google denied access. Check the API key and Cloud Translation setup.",
+            )),
+            b"401" | b"403" => Err(TranslationError::Configuration(
+                "Google denied access. Check the API key and Cloud Translation setup.",
+            )),
+            b"429" => Err(TranslationError::Runtime(
+                "Google's translation quota or rate limit was reached.",
+            )),
+            b"413" => Err(TranslationError::Runtime(
+                "The source text is too long for Google Translate.",
+            )),
+            _ => Err(TranslationError::Runtime(
+                "Google Translate could not complete the request.",
+            )),
         }
     }
 }
@@ -106,7 +118,7 @@ impl TranslationBackend for FreeGoogleBackend {
         source: &str,
         source_language: Option<Language>,
         target: Language,
-    ) -> Result<Translation, &'static str> {
+    ) -> Result<Translation, TranslationError> {
         let source_language = source_language.map_or("auto", language_code);
         let config = format!(
             "get\ndata-urlencode = \"client=gtx\"\ndata-urlencode = \"sl={source_language}\"\ndata-urlencode = \"tl={}\"\ndata-urlencode = \"dt=t\"\ndata-urlencode = {}\n",
@@ -116,34 +128,47 @@ impl TranslationBackend for FreeGoogleBackend {
         let (body, status) = google_request(&self.endpoint, &config)?;
         match &status {
             b"200" => {
-                let response: serde_json::Value = serde_json::from_slice(&body)
-                    .map_err(|_| "Google returned an invalid translation response.")?;
+                let response: serde_json::Value = serde_json::from_slice(&body).map_err(|_| {
+                    TranslationError::Runtime("Google returned an invalid translation response.")
+                })?;
                 let text: String = response[0]
                     .as_array()
-                    .ok_or("Google returned an invalid translation response.")?
+                    .ok_or(TranslationError::Runtime(
+                        "Google returned an invalid translation response.",
+                    ))?
                     .iter()
                     .filter_map(|segment| segment[0].as_str())
                     .collect();
                 if text.is_empty() {
-                    return Err("Google returned an empty translation.");
+                    return Err(TranslationError::Runtime(
+                        "Google returned an empty translation.",
+                    ));
                 }
                 Ok(Translation { text })
             }
-            b"429" => Err("The free Google Translate rate limit was reached."),
-            b"413" | b"414" => Err("The source text is too long for free Google Translate."),
-            _ => Err("Free Google Translate could not complete the request."),
+            b"429" => Err(TranslationError::Runtime(
+                "The free Google Translate rate limit was reached.",
+            )),
+            b"413" | b"414" => Err(TranslationError::Runtime(
+                "The source text is too long for free Google Translate.",
+            )),
+            _ => Err(TranslationError::Runtime(
+                "Free Google Translate could not complete the request.",
+            )),
         }
     }
 }
 
-fn google_request(endpoint: &str, config: &str) -> Result<(Vec<u8>, [u8; 3]), &'static str> {
-    http::request(endpoint, config).map_err(|error| match error {
-        RequestError::Start => "Could not start curl. Check that it is installed.",
-        RequestError::Read => "Could not read the Google response.",
-        RequestError::Timeout => "The Google translation request timed out.",
-        RequestError::Connection => "Could not reach Google Translate.",
-        RequestError::InvalidResponse => "Google returned an invalid response.",
-    })
+fn google_request(endpoint: &str, config: &str) -> Result<(Vec<u8>, [u8; 3]), TranslationError> {
+    http::request(endpoint, config)
+        .map_err(|error| match error {
+            RequestError::Start => "Could not start curl. Check that it is installed.",
+            RequestError::Read => "Could not read the Google response.",
+            RequestError::Timeout => "The Google translation request timed out.",
+            RequestError::Connection => "Could not reach Google Translate.",
+            RequestError::InvalidResponse => "Google returned an invalid response.",
+        })
+        .map_err(TranslationError::Runtime)
 }
 
 fn valid_google_key(key: &str) -> bool {

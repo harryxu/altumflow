@@ -101,7 +101,9 @@ fn bing_reports_a_rate_limit_from_a_successful_http_response() {
     );
     assert_eq!(
         result.err(),
-        Some("The Bing Translator rate limit was reached.")
+        Some(crate::translation::TranslationError::Runtime(
+            "The Bing Translator rate limit was reached."
+        ))
     );
     worker.join().unwrap();
 }

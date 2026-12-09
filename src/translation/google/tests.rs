@@ -93,7 +93,9 @@ fn google_reports_a_quota_error_for_a_rate_limited_request() {
     response.join().unwrap();
     assert_eq!(
         result.err(),
-        Some("Google's translation quota or rate limit was reached.")
+        Some(crate::translation::TranslationError::Runtime(
+            "Google's translation quota or rate limit was reached."
+        ))
     );
 }
 

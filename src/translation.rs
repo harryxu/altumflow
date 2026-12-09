@@ -1,4 +1,5 @@
 pub(crate) mod bing;
+pub(crate) mod ecdict;
 pub(crate) mod google;
 mod http;
 
@@ -38,15 +39,17 @@ impl Language {
 pub enum Provider {
     Google,
     Bing,
+    Ecdict,
 }
 
 impl Provider {
-    pub const ALL: [Self; 2] = [Self::Google, Self::Bing];
+    pub const ALL: [Self; 3] = [Self::Google, Self::Bing, Self::Ecdict];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Google => "Google Translate",
             Self::Bing => "Bing Translator",
+            Self::Ecdict => "ECDICT",
         }
     }
 
@@ -54,12 +57,44 @@ impl Provider {
         match self {
             Self::Google => 0,
             Self::Bing => 1,
+            Self::Ecdict => 2,
         }
     }
 }
 
 pub struct Translation {
     pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranslationError {
+    Configuration(&'static str),
+    Runtime(&'static str),
+}
+
+impl TranslationError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Configuration(message) | Self::Runtime(message) => message,
+        }
+    }
+
+    pub fn is_configuration(self) -> bool {
+        matches!(self, Self::Configuration(_))
+    }
+}
+
+pub(crate) struct UnconfiguredBackend(pub(crate) &'static str);
+
+impl TranslationBackend for UnconfiguredBackend {
+    fn translate(
+        &self,
+        _: &str,
+        _: Option<Language>,
+        _: Language,
+    ) -> Result<Translation, TranslationError> {
+        Err(TranslationError::Configuration(self.0))
+    }
 }
 
 /// A configured backend. Call this from a background worker because it can block on I/O.
@@ -69,5 +104,5 @@ pub trait TranslationBackend: Send + Sync {
         source: &str,
         source_language: Option<Language>,
         target: Language,
-    ) -> Result<Translation, &'static str>;
+    ) -> Result<Translation, TranslationError>;
 }

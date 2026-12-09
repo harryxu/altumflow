@@ -2,7 +2,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::{
-    Language, Translation, TranslationBackend,
+    Language, Translation, TranslationBackend, TranslationError,
     http::{self, RequestError},
 };
 
@@ -31,10 +31,10 @@ impl TranslationBackend for BingBackend {
         source: &str,
         source_language: Option<Language>,
         target: Language,
-    ) -> Result<Translation, &'static str> {
+    ) -> Result<Translation, TranslationError> {
         // Match Bing's EPT request limit in UTF-16 code units.
         if source.encode_utf16().count() > 3000 {
-            return Err(TOO_LONG);
+            return Err(TranslationError::Runtime(TOO_LONG));
         }
 
         // Use the webpage's session parameters for the translation endpoint on the same host.
@@ -45,31 +45,38 @@ impl TranslationBackend for BingBackend {
         let (page, status) = request(&self.endpoint, &config)?;
         check_status(status)?;
         let page = String::from_utf8_lossy(&page);
-        let (html, effective_url) = page.rsplit_once('\n').ok_or(SETUP_FAILED)?;
-        let website = Url::parse(effective_url).map_err(|_| SETUP_FAILED)?;
+        let (html, effective_url) = page
+            .rsplit_once('\n')
+            .ok_or(TranslationError::Runtime(SETUP_FAILED))?;
+        let website = Url::parse(effective_url).map_err(|_| TranslationError::Runtime(SETUP_FAILED))?;
         if self.endpoint == WEBSITE
             && (website.scheme() != "https"
                 || !website
                     .host_str()
                     .is_some_and(|host| host == "bing.com" || host.ends_with(".bing.com")))
         {
-            return Err(SETUP_FAILED);
+            return Err(TranslationError::Runtime(SETUP_FAILED));
         }
 
-        let ig = field(html, "IG:\"").ok_or(SETUP_FAILED)?;
-        let iid = field(html, "data-iid=\"").ok_or(SETUP_FAILED)?;
+        let ig = field(html, "IG:\"").ok_or(TranslationError::Runtime(SETUP_FAILED))?;
+        let iid = field(html, "data-iid=\"").ok_or(TranslationError::Runtime(SETUP_FAILED))?;
         let (_, helper) = html
             .split_once("params_AbusePreventionHelper")
-            .ok_or(SETUP_FAILED)?;
-        let helper = helper.trim_start().strip_prefix('=').ok_or(SETUP_FAILED)?;
+            .ok_or(TranslationError::Runtime(SETUP_FAILED))?;
+        let helper = helper
+            .trim_start()
+            .strip_prefix('=')
+            .ok_or(TranslationError::Runtime(SETUP_FAILED))?;
         let (key, token, _) = serde_json::Deserializer::from_str(helper)
             .into_iter::<(u64, String, u64)>()
             .next()
             .and_then(Result::ok)
             .filter(|(key, token, _)| *key != 0 && !token.is_empty())
-            .ok_or(SETUP_FAILED)?;
+            .ok_or(TranslationError::Runtime(SETUP_FAILED))?;
 
-        let mut endpoint = website.join("/ttranslatev3").map_err(|_| SETUP_FAILED)?;
+        let mut endpoint = website
+            .join("/ttranslatev3")
+            .map_err(|_| TranslationError::Runtime(SETUP_FAILED))?;
         // All languages exposed by Altumflow are supported by Bing's EPT endpoint.
         endpoint.query_pairs_mut().extend_pairs([
             ("isVertical", "1"),
@@ -99,18 +106,20 @@ impl TranslationBackend for BingBackend {
         let (response, status) = request(endpoint.as_str(), &config)?;
         check_status(status)?;
         let response: Value = serde_json::from_slice(&response)
-            .map_err(|_| "Bing returned an invalid translation response.")?;
+            .map_err(|_| TranslationError::Runtime("Bing returned an invalid translation response."))?;
         if response["ShowCaptcha"] == true {
-            return Err("Bing Translator requires verification. Try again later.");
+            return Err(TranslationError::Runtime(
+                "Bing Translator requires verification. Try again later.",
+            ));
         }
         let reported_status = response["StatusCode"]
             .as_u64()
             .or_else(|| response["statusCode"].as_u64());
         match reported_status {
-            Some(401 | 429) => return Err(RATE_LIMIT),
-            Some(413) => return Err(TOO_LONG),
+            Some(401 | 429) => return Err(TranslationError::Runtime(RATE_LIMIT)),
+            Some(413) => return Err(TranslationError::Runtime(TOO_LONG)),
             Some(200) | None => {}
-            _ => return Err(REQUEST_FAILED),
+            _ => return Err(TranslationError::Runtime(REQUEST_FAILED)),
         }
         response[0]["translations"][0]["text"]
             .as_str()
@@ -118,7 +127,9 @@ impl TranslationBackend for BingBackend {
             .map(|text| Translation {
                 text: text.to_owned(),
             })
-            .ok_or("Bing returned an invalid translation response.")
+            .ok_or(TranslationError::Runtime(
+                "Bing returned an invalid translation response.",
+            ))
     }
 }
 
@@ -128,21 +139,23 @@ fn field<'a>(html: &'a str, prefix: &str) -> Option<&'a str> {
     (!value.is_empty()).then_some(value)
 }
 
-fn request(endpoint: &str, config: &str) -> Result<(Vec<u8>, [u8; 3]), &'static str> {
-    http::request(endpoint, config).map_err(|error| match error {
-        RequestError::Start => "Could not start curl. Check that it is installed.",
-        RequestError::Timeout => "The Bing translation request timed out.",
-        RequestError::Connection => "Could not reach Bing Translator.",
-        RequestError::Read | RequestError::InvalidResponse => REQUEST_FAILED,
-    })
+fn request(endpoint: &str, config: &str) -> Result<(Vec<u8>, [u8; 3]), TranslationError> {
+    http::request(endpoint, config)
+        .map_err(|error| match error {
+            RequestError::Start => "Could not start curl. Check that it is installed.",
+            RequestError::Timeout => "The Bing translation request timed out.",
+            RequestError::Connection => "Could not reach Bing Translator.",
+            RequestError::Read | RequestError::InvalidResponse => REQUEST_FAILED,
+        })
+        .map_err(TranslationError::Runtime)
 }
 
-fn check_status(status: [u8; 3]) -> Result<(), &'static str> {
+fn check_status(status: [u8; 3]) -> Result<(), TranslationError> {
     match &status {
         b"200" => Ok(()),
-        b"401" | b"429" => Err(RATE_LIMIT),
-        b"413" => Err(TOO_LONG),
-        _ => Err(REQUEST_FAILED),
+        b"401" | b"429" => Err(TranslationError::Runtime(RATE_LIMIT)),
+        b"413" => Err(TranslationError::Runtime(TOO_LONG)),
+        _ => Err(TranslationError::Runtime(REQUEST_FAILED)),
     }
 }
 
