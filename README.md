@@ -23,8 +23,6 @@ cargo build --release --locked
 
 Use `./target/release/altumflow` if you built from source and the binary is outside your shell's search path.
 
-The tray icon follows the desktop's light or dark appearance. If your panel uses a different color scheme, start Altumflow with `ALTUMFLOW_TRAY_ICON=white` or `ALTUMFLOW_TRAY_ICON=black` to match it.
-
 Altumflow attempts to register a **Translate selection** action through the Global Shortcuts portal. If you set up your own desktop shortcut, bind it to `altumflow translate -s` and use the absolute path if needed. Set `ALTUMFLOW_NO_PORTAL=1` when starting Altumflow to skip portal registration and use only the desktop binding.
 
 ### Popup behavior
