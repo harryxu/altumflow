@@ -65,25 +65,31 @@ pub fn focus_popup() -> bool {
 }
 
 #[cfg(target_os = "linux")]
+fn is_kde() -> bool {
+    env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
+        desktop
+            .split(':')
+            .any(|name| name.eq_ignore_ascii_case("KDE"))
+    })
+}
+
+#[cfg(target_os = "linux")]
 pub fn prepare_popup(auto_dismiss: bool, pinned: bool) -> Result<()> {
-    if !is_hyprland() {
-        return Ok(());
-    }
+    if is_hyprland() {
+        let os_release = fs::read_to_string("/etc/os-release")
+            .or_else(|_| fs::read_to_string("/usr/lib/os-release"));
+        let is_omarchy = os_release.is_ok_and(|release| {
+            release.lines().any(|line| {
+                line.strip_prefix("ID=")
+                    .is_some_and(|id| id.trim_matches(['"', '\'']) == "omarchy")
+            })
+        });
 
-    let os_release = fs::read_to_string("/etc/os-release")
-        .or_else(|_| fs::read_to_string("/usr/lib/os-release"));
-    let is_omarchy = os_release.is_ok_and(|release| {
-        release.lines().any(|line| {
-            line.strip_prefix("ID=")
-                .is_some_and(|id| id.trim_matches(['"', '\'']) == "omarchy")
-        })
-    });
-
-    let mut script = String::new();
-    if is_omarchy {
-        let class = APP_ID.replace('.', "\\.");
-        script.push_str(&format!(
-            r#"
+        let mut script = String::new();
+        if is_omarchy {
+            let class = APP_ID.replace('.', "\\.");
+            script.push_str(&format!(
+                r#"
 local class = [[^{class}$]]
 local registered = false
 for _, pattern in ipairs(o.floating_apps.class) do
@@ -103,28 +109,36 @@ if hl.plugin.hyprbars then
 end
 hl.window_rule(frame)
 "#
+            ));
+        }
+        let pid = std::process::id();
+        script.push_str(&format!(
+            "altumflow_popup_policy = altumflow_popup_policy or {{}}\n\
+             if altumflow_popup_policy.owner ~= {pid} then\n\
+                 altumflow_popup_policy.last_position = nil\n\
+             end\n\
+             altumflow_popup_policy.owner = {pid}\n\
+             altumflow_popup_policy.class = {APP_ID:?}\n\
+             altumflow_popup_policy.auto_dismiss = {auto_dismiss}\n\
+             altumflow_popup_policy.pinned = {pinned}\n"
         ));
+        script.push_str(include_str!("hyprland_popup.lua"));
+        // Restore the runtime rules before each open in case Omarchy reloaded.
+        let output = std::process::Command::new("hyprctl")
+            .args(["eval", &script])
+            .output()
+            .context("Could not run hyprctl")?;
+        if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "ok" {
+            bail!(
+                "Hyprland did not accept the Altumflow popup configuration: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+        return Ok(());
     }
-    script.push_str(&format!(
-        "altumflow_popup_pin_policy = altumflow_popup_pin_policy or {{}}\n\
-         altumflow_popup_pin_policy.owner = {}\naltumflow_popup_pin_policy.class = {:?}\n\
-         altumflow_popup_pin_policy.auto_dismiss = {auto_dismiss}\n\
-         altumflow_popup_pin_policy.pinned = {pinned}\n",
-        std::process::id(),
-        APP_ID,
-    ));
-    script.push_str(include_str!("hyprland_popup.lua"));
-    // Restore the runtime rules before each open in case Omarchy reloaded.
-    let output = std::process::Command::new("hyprctl")
-        .args(["eval", &script])
-        .output()
-        .context("Could not run hyprctl")?;
-    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "ok" {
-        bail!(
-            "Hyprland did not accept the Altumflow popup configuration: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
+    if is_kde() {
+        return block_on(kwin::prepare_popup());
     }
     Ok(())
 }
@@ -134,11 +148,21 @@ pub fn prepare_popup(_auto_dismiss: bool, _pinned: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+pub fn cleanup_popup() {
+    if is_kde() {
+        let _ = block_on(kwin::cleanup_popup());
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn cleanup_popup() {}
+
 pub fn set_popup_pinned(pinned: bool, auto_dismiss: bool) -> Result<()> {
     #[cfg(target_os = "linux")]
     if is_hyprland() {
         let script = format!(
-            "local policy = altumflow_popup_pin_policy; if not policy or not policy.apply_pin then return false end; policy.pinned = {pinned}; return policy.apply_pin()"
+            "local policy = altumflow_popup_policy; if not policy or not policy.apply_pin then return false end; policy.pinned = {pinned}; return policy.apply_pin()"
         );
         let apply = || -> Result<bool> {
             let output = std::process::Command::new("hyprctl")
@@ -156,11 +180,8 @@ pub fn set_popup_pinned(pinned: bool, auto_dismiss: bool) -> Result<()> {
         }
         return Ok(());
     }
-    if env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
-        desktop
-            .split(':')
-            .any(|name| name.eq_ignore_ascii_case("KDE"))
-    }) {
+    #[cfg(target_os = "linux")]
+    if is_kde() {
         return block_on(kwin::set_popup_pinned(pinned));
     }
     bail!("This compositor does not support changing the translation popup's stacking order")

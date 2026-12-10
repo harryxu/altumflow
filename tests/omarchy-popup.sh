@@ -20,7 +20,7 @@ cleanup() {
 trap cleanup EXIT
 
 popup() {
-    hyprctl -j clients | jq -c --argjson pid "$pid"         'first(.[] | select(.pid == $pid and .class == "io.github.harryxu.Altumflow") | {address, floating, size})'
+    hyprctl -j clients | jq -c --argjson pid "$pid"         'first(.[] | select(.pid == $pid and .class == "io.github.harryxu.Altumflow") | {address, floating, at, size})'
 }
 
 await_popup() {
@@ -47,12 +47,13 @@ if ! jq -e .floating <<<"$initial" >/dev/null; then
 fi
 
 hyprctl dispatch "hl.dsp.window.resize({ window = \"address:$address\", x = 420, y = 540, relative = false })" >/dev/null
+hyprctl dispatch "hl.dsp.window.move({ window = \"address:$address\", x = 160, y = 120, relative = false })" >/dev/null
 for ((i=0; i<30; i++)); do
     resized="$(popup)"
-    if jq -e '.size == [420,540]' <<<"$resized" >/dev/null; then break; fi
+    if jq -e '.size == [420,540] and .at == [160,120]' <<<"$resized" >/dev/null; then break; fi
     sleep .05
 done
-jq -e '.size == [420,540]' <<<"$resized" >/dev/null
+jq -e '.size == [420,540] and .at == [160,120]' <<<"$resized" >/dev/null
 sleep .25
 hyprctl dispatch "hl.dsp.window.close({ window = \"address:$address\" })" >/dev/null
 for ((i=0; i<30; i++)); do
@@ -64,4 +65,4 @@ test -z "$(popup)"
 "${run[@]}" translate
 reopened="$(await_popup)"
 echo "Reopened popup: $reopened"
-jq -e '.floating and .size == [420,540]' <<<"$reopened" >/dev/null
+jq -e '.floating and .size == [420,540] and .at == [160,120]' <<<"$reopened" >/dev/null

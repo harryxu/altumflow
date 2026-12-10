@@ -1,13 +1,18 @@
 -- Run from the repository root with lua tests/hyprland-popup-dismissal.lua.
 local listeners, buttons, timers = {}, {}, {}
-local cursor, closes, resize_on_border = {}, 0, true
+local cursor, closes, moves, resize_on_border = {}, 0, 0, true
 local windows = {}
+local monitors = {
+    { x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true },
+    { x = 1920, y = 0, width = 3840, height = 2160, scale = 2, transform = 0, enabled = true },
+}
 
 hl = {
     on = function(event, callback) listeners[event] = callback end,
     bind = function(key, callback) buttons[key] = callback end,
     get_cursor_pos = function() return cursor end,
     get_windows = function() return windows end,
+    get_monitors = function() return monitors end,
     get_config = function(key)
         return ({
             ["general.resize_on_border"] = resize_on_border,
@@ -20,6 +25,13 @@ hl = {
     dsp = { window = {
         close = function() return function() closes = closes + 1 end end,
         float = function(options) return function() options.window.floating = true end end,
+        move = function(options)
+            return function()
+                moves = moves + 1
+                assert(options.relative == false, "position restore must use absolute coordinates")
+                options.window.at = { x = options.x, y = options.y }
+            end
+        end,
         pin = function(options)
             return function() options.window.pinned = not options.window.pinned end
         end,
@@ -27,18 +39,21 @@ hl = {
 }
 
 local policy = { owner = 1, class = "io.github.harryxu.Altumflow", auto_dismiss = true, pinned = false }
-altumflow_popup_pin_policy = policy
--- Hyprland still has the dismissal-only policy after upgrading Altumflow.
+altumflow_popup_policy = policy
+-- Hyprland still has legacy policies after upgrading Altumflow.
 altumflow_popup_dismissal_registered = true
 altumflow_popup_owner = policy.owner
+altumflow_popup_pin_policy = { owner = policy.owner, auto_dismiss = true }
 dofile("src/hyprland_popup.lua")
 assert(type(policy.apply_pin) == "function", "legacy registration must not block pinning")
 assert(altumflow_popup_owner == nil, "legacy listeners must ignore new popups")
+assert(altumflow_popup_pin_policy.owner == nil, "legacy pin listeners must ignore new popups")
 
 local popup = {
     pid = policy.owner,
     class = policy.class,
     stable_id = 10,
+    floating = true,
     pinned = false,
     visible = true,
     at = { x = 100, y = 100 },
@@ -46,6 +61,7 @@ local popup = {
 }
 windows = { popup }
 listeners["window.open"](popup)
+assert(moves == 0, "first popup open should remain centered")
 
 local function click(button, x, y)
     cursor = { x = x, y = y }
@@ -83,15 +99,33 @@ assert(closes == 4, "unpinning should restore outside-click dismissal")
 listeners["window.active"](nil, 2)
 assert(#timers == 1, "unpinning should restore dismissal on an explicit focus switch")
 
+-- Dragging the popup onto the second scaled monitor and closing remembers its absolute position.
+popup.at = { x = 2240, y = 180 }
 policy.pinned = true
 listeners["window.close"](popup)
+assert(policy.last_position and policy.last_position.x == 2240 and policy.last_position.y == 180,
+    "closing a floating popup should record its last absolute position")
+
 popup.pinned = false
+popup.at = { x = 700, y = 286 }
 listeners["window.open"](popup)
 assert(popup.pinned, "opening a new popup should apply the saved pin")
+assert(moves == 1 and popup.at.x == 2240 and popup.at.y == 180,
+    "reopening the popup should restore its last absolute position")
+
+-- Removing the second monitor should fall back to centered instead of moving off-screen.
+listeners["window.close"](popup)
+monitors = {
+    { x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true },
+}
+popup.at = { x = 700, y = 286 }
+listeners["window.open"](popup)
+assert(moves == 1 and popup.at.x == 700 and popup.at.y == 286,
+    "reopening should stay centered when the saved position is no longer visible")
 
 policy.auto_dismiss = false
 policy.pinned = false
 assert(policy.apply_pin())
 click(272, 650, 340)
 assert(closes == 4, "unpinning should respect the auto-dismiss override")
-print("Hyprland popup dismissal checks passed")
+print("Hyprland popup checks passed")

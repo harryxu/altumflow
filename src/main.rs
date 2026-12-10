@@ -119,6 +119,9 @@ fn main() -> Result<()> {
                             continue;
                         }
                         Command::Quit => {
+                            cx.background_executor()
+                                .spawn(async { desktop::cleanup_popup() })
+                                .await;
                             cx.update(|cx| cx.quit());
                             break;
                         }

@@ -8,6 +8,6 @@ Run one instance per desktop session. Closing the popup leaves the instance runn
 
 ## Popup behavior
 
-The popup opens centered on the current screen at its last used size. The mouse can move and resize it, and `Esc` closes it. If the desktop needs a window rule to float or center the popup, the user can enable an Altumflow-specific rule during initial setup.
+After the resident instance starts, the popup opens centered on the current screen on its first open. Subsequent opens in the same resident session restore its last used size and absolute window position (when still visible on an active monitor, via Hyprland and KWin desktop integration) without persisting the position to disk. The mouse can move and resize it, and `Esc` closes it. If the desktop needs a window rule to float or center the popup, the user can enable an Altumflow-specific rule during initial setup.
 
 Keep one popup. On Hyprland, an outside click or an explicit focus switch dismisses the popup. Pointer-follow focus changes leave it visible. On other desktops, loss of focus dismisses the popup. The next selection translation opens or focuses it and replaces its contents. A late result from an earlier request cannot overwrite the current result.

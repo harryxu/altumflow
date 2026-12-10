@@ -1,15 +1,77 @@
--- Existing sessions can retain the dismissal-only listeners from an older
--- Altumflow process. Clear their owner so they ignore new popups.
+-- Existing sessions can retain listeners from an older Altumflow process.
+-- Clear their owner so they ignore new popups.
 altumflow_popup_owner = nil
 altumflow_popup_auto_dismiss = false
+if altumflow_popup_pin_policy then
+    altumflow_popup_pin_policy.owner = nil
+    altumflow_popup_pin_policy.auto_dismiss = false
+end
 
-local policy = altumflow_popup_pin_policy
+local policy = altumflow_popup_policy
 if policy.apply_pin then return end
 
 local popup
 
 local function is_popup(window)
     return window.pid == policy.owner and window.class == policy.class
+end
+
+local function monitor_area(monitor)
+    if not monitor or not monitor.width or not monitor.height then return nil end
+    local scale = monitor.scale or 1
+    if scale <= 0 then scale = 1 end
+    local width = math.floor(monitor.width / scale)
+    local height = math.floor(monitor.height / scale)
+    if (monitor.transform or 0) % 2 == 1 then
+        width, height = height, width
+    end
+    return {
+        x = monitor.x or 0,
+        y = monitor.y or 0,
+        width = width,
+        height = height,
+    }
+end
+
+local function is_visible_on_monitors(pos, size)
+    if not hl.get_monitors then return true end
+    local monitors = hl.get_monitors()
+    if not monitors or #monitors == 0 then return true end
+    local width = (size and size.x and size.x > 0) and size.x or 1
+    local height = (size and size.y and size.y > 0) and size.y or 1
+    local min_overlap_x = math.min(width, 64)
+    local min_overlap_y = math.min(height, 64)
+    for _, monitor in ipairs(monitors) do
+        if monitor.enabled ~= false then
+            local area = monitor_area(monitor)
+            if area then
+                local overlap_x = math.min(pos.x + width, area.x + area.width) - math.max(pos.x, area.x)
+                local overlap_y = math.min(pos.y + height, area.y + area.height) - math.max(pos.y, area.y)
+                if overlap_x >= min_overlap_x and overlap_y >= min_overlap_y then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function record_position(window)
+    if not window or not window.floating then return end
+    if not window.at or window.at.x == nil or window.at.y == nil then return end
+    policy.last_position = { x = window.at.x, y = window.at.y }
+end
+
+local function restore_position(window)
+    local pos = policy.last_position
+    if not pos or not window or not window.floating then return end
+    if not is_visible_on_monitors(pos, window.size) then return end
+    hl.dispatch(hl.dsp.window.move({
+        x = pos.x,
+        y = pos.y,
+        relative = false,
+        window = window,
+    }))
 end
 
 local function apply_pin(window)
@@ -38,11 +100,15 @@ hl.on("window.open", function(window)
     if is_popup(window) then
         popup = window
         if policy.pinned then apply_pin(window) end
+        restore_position(window)
     end
 end)
 hl.on("window.close", function(window)
     if popup and popup.stable_id == window.stable_id then
+        record_position(window)
         popup = nil
+    elseif is_popup(window) then
+        record_position(window)
     end
 end)
 
