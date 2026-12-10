@@ -494,7 +494,15 @@ impl Render for SettingsWindow {
         let content = match effective_selected {
             Some(section) => {
                 let header = match section {
-                    Section::General => heading("General").into_any_element(),
+                    Section::General => div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .child(heading("General"))
+                        .child(GeneralSettings::render_config_button(&self.general))
+                        .into_any_element(),
                     Section::Provider(id) => match self.find_provider(id) {
                         Some((entry, _)) => {
                             let provider = entry.provider();

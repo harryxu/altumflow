@@ -87,7 +87,7 @@ async fn search_filters_groups_within_general_and_google_pages(cx: &mut TestAppC
     type_search(handle, &view, "font", cx);
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find(("font-size", 20usize)).is_some());
-        assert!(window.try_find("open-config-directory").is_none());
+        assert!(window.try_find("open-config-directory").is_some());
     })
     .unwrap();
 

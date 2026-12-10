@@ -113,6 +113,19 @@ impl GeneralSettings {
         matches_query(query, CONFIG_FOLDER_KEYWORDS)
     }
 
+    pub(super) fn render_config_button(entity: &Entity<Self>) -> impl IntoElement + use<> {
+        let entity = entity.clone();
+        Button::new("open-config-directory")
+            .outline()
+            .small()
+            .label("Open configuration folder")
+            .on_click(move |_, _, cx| {
+                entity.update(cx, |settings, cx| {
+                    settings.open_config_directory(cx);
+                });
+            })
+    }
+
     pub(super) fn render_panel(
         entity: &Entity<Self>,
         query: &str,
@@ -124,13 +137,18 @@ impl GeneralSettings {
         let save_failed = state.save_failed;
         let open_directory_failed = state.open_directory_failed;
         let show_font_size = Self::matches_font_size(query);
-        let show_config_folder = Self::matches_config_folder(query);
 
         div()
             .id("general-settings")
             .flex()
             .flex_col()
             .gap(px(20.))
+            .when(open_directory_failed, |panel| {
+                panel.child(Alert::warning(
+                    "config-directory-open",
+                    "Could not open the configuration folder.",
+                ))
+            })
             .when(show_font_size, |panel| {
                 let entity = entity.clone();
                 panel.child(
@@ -171,47 +189,6 @@ impl GeneralSettings {
                                     group.child(Alert::warning(
                                         "font-size-save",
                                         "The font size is active for this session. Could not save it for next time.",
-                                    ))
-                                }),
-                        ),
-                )
-            })
-            .when(show_config_folder, |panel| {
-                let entity = entity.clone();
-                panel.child(
-                    GroupBox::new()
-                        .id("general-configuration")
-                        .outline()
-                        .title("Configuration")
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .items_start()
-                                .gap(px(8.))
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("Configuration folder"),
-                                )
-                                .child(div().text_color(muted).child(
-                                    "Open the directory where Altumflow stores its configuration files.",
-                                ))
-                                .child(
-                                    Button::new("open-config-directory")
-                                        .outline()
-                                        .small()
-                                        .label("Open configuration folder")
-                                        .on_click(move |_, _, cx| {
-                                            entity.update(cx, |settings, cx| {
-                                                settings.open_config_directory(cx);
-                                            });
-                                        }),
-                                )
-                                .when(open_directory_failed, |group| {
-                                    group.child(Alert::warning(
-                                        "config-directory-open",
-                                        "Could not open the configuration folder.",
                                     ))
                                 }),
                         ),
