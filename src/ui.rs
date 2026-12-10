@@ -1,10 +1,46 @@
+use std::sync::{Arc, LazyLock};
+
 use gpui::{
-    Context, FontWeight, MouseButton, SharedString, Window,
+    Context, FontWeight, Image, ImageFormat, MouseButton, Pixels, SharedString, Window,
     component::{ActiveTheme, Theme, ThemeMode, searchable_list::SearchableListItem},
-    div,
+    div, img,
     prelude::*,
     px,
 };
+
+use crate::translation::Provider;
+
+/// Renders the provider's icon in full color, or `None` when the provider has no icon.
+pub fn provider_icon(provider: Provider, size: Pixels) -> Option<impl IntoElement> {
+    // Built once so image caching sees a stable source across renders.
+    static ICONS: LazyLock<Vec<Option<Arc<Image>>>> = LazyLock::new(|| {
+        Provider::ALL
+            .iter()
+            .map(|provider| {
+                provider
+                    .icon()
+                    .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec())))
+            })
+            .collect()
+    });
+
+    let image = ICONS[provider.index()].clone()?;
+    Some(img(image).size(size).flex_shrink_0())
+}
+
+/// The provider's name, preceded by its icon when it has one.
+pub fn provider_title(
+    provider: Provider,
+    icon_size: Pixels,
+    name: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .children(provider_icon(provider, icon_size))
+        .child(name)
+}
 
 pub fn follow_system_appearance<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     fn sync(window: &mut Window, cx: &mut gpui::App) {

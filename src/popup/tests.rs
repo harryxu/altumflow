@@ -131,7 +131,9 @@ async fn escape_closes_the_language_menu_before_the_popup(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-async fn configuration_error_shows_settings_button_and_opens_provider_panel(cx: &mut TestAppContext) {
+async fn configuration_error_shows_settings_button_and_opens_provider_panel(
+    cx: &mut TestAppContext,
+) {
     let (handle, _) = open_popup(Some(Language::English), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -165,7 +167,11 @@ async fn configuration_error_shows_settings_button_and_opens_provider_panel(cx: 
         .expect("clicking Settings should open the settings window");
     cx.update_window(settings_window, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find(("provider-enabled", Provider::Google.index())).is_some());
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Google.index()))
+                .is_some()
+        );
         assert!(window.try_find("open-config-directory").is_none());
     })
     .unwrap();

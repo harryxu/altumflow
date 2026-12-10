@@ -29,7 +29,7 @@ use crate::{
     desktop::{self, APP_ID, MAX_SOURCE_BYTES},
     settings::{AppSettings, ProviderChanged, preferences::ConfigFile},
     translation::{Language, Provider, TranslationError},
-    ui::{SelectOption, follow_system_appearance},
+    ui::{SelectOption, follow_system_appearance, provider_title},
 };
 
 actions!(
@@ -255,12 +255,7 @@ impl Popup {
         );
     }
 
-    fn open_settings_task(
-        &self,
-        open: Task<bool>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_settings_task(&self, open: Task<bool>, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |popup, cx| {
             if open.await {
                 let _ = popup.update_in(cx, |popup, window, _| {
@@ -559,7 +554,11 @@ impl Popup {
         Accordion::new(("provider", index))
             .bordered(true)
             .bg(cx.theme().muted)
-            .item(|item| item.title(provider.name()).open(expanded).child(content))
+            .item(|item| {
+                item.title(provider_title(provider, px(16.), provider.name()))
+                    .open(expanded)
+                    .child(content)
+            })
             .on_toggle_click(cx.listener(move |popup, open: &[usize], window, cx| {
                 popup.set_provider_expanded(provider, !open.is_empty(), window, cx);
             }))
@@ -680,11 +679,7 @@ impl Popup {
             .filter(|&provider| settings.backend(provider, cx).is_some())
             .peekable();
         let no_available_providers = providers.peek().is_none();
-        let source = div()
-            .flex_shrink_0()
-            .px(px(10.))
-            .pt(px(8.))
-            .child(source);
+        let source = div().flex_shrink_0().px(px(10.)).pt(px(8.)).child(source);
         let scroll = div()
             .id("translation-scroll")
             .flex_1()

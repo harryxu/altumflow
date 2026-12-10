@@ -28,7 +28,7 @@ use gpui::{
 
 use crate::{
     translation::{Provider, TranslationBackend},
-    ui::{follow_system_appearance, window_title},
+    ui::{follow_system_appearance, provider_title, window_title},
 };
 use bing::BingSettings;
 use ecdict::EcdictSettings;
@@ -423,7 +423,13 @@ impl Render for SettingsWindow {
                         .py(px(16.))
                         .border_b_1()
                         .border_color(cx.theme().border)
-                        .child(heading(section.title())),
+                        .child(match section {
+                            Section::General => heading(section.title()).into_any_element(),
+                            Section::Provider(provider) => {
+                                provider_title(provider, px(24.), heading(section.title()))
+                                    .into_any_element()
+                            }
+                        }),
                 )
                 .child(
                     div()
@@ -496,20 +502,16 @@ impl Render for SettingsWindow {
                     ),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .w_full()
-                    .child(
-                        h_resizable("settings-layout")
-                            .child(
-                                resizable_panel()
-                                    .size(px(240.))
-                                    .size_range(px(180.)..px(360.))
-                                    .child(sidebar),
-                            )
-                            .child(resizable_panel().child(content)),
-                    ),
+                div().flex_1().min_h(px(0.)).w_full().child(
+                    h_resizable("settings-layout")
+                        .child(
+                            resizable_panel()
+                                .size(px(240.))
+                                .size_range(px(180.)..px(360.))
+                                .child(sidebar),
+                        )
+                        .child(resizable_panel().child(content)),
+                ),
             )
     }
 }

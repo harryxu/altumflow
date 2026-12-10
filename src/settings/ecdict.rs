@@ -106,7 +106,11 @@ impl EcdictSettings {
     }
 
     #[cfg(test)]
-    pub(super) fn set_db_path_for_test(&mut self, db_path: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn set_db_path_for_test(
+        &mut self,
+        db_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         self.db_path = db_path;
         cx.notify();
     }
@@ -142,9 +146,8 @@ impl EcdictSettings {
                 async move |cx| {
                     while let Ok(stage) = progress_rx.recv().await {
                         let _ = settings.update(cx, |settings, cx| {
-                            if let DownloadState::Downloading {
-                                stage: current, ..
-                            } = &mut settings.download_state
+                            if let DownloadState::Downloading { stage: current, .. } =
+                                &mut settings.download_state
                             {
                                 *current = stage;
                                 cx.notify();

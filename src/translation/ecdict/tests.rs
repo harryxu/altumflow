@@ -104,7 +104,11 @@ fn missing_entry_returns_runtime_error() {
     let db_path = create_fixture_db(&dir);
     let backend = EcdictBackend::new(db_path);
     let err = backend
-        .translate("nonexistentword", Some(Language::English), Language::Chinese)
+        .translate(
+            "nonexistentword",
+            Some(Language::English),
+            Language::Chinese,
+        )
         .err()
         .unwrap();
     assert!(!err.is_configuration());

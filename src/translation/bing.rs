@@ -48,7 +48,8 @@ impl TranslationBackend for BingBackend {
         let (html, effective_url) = page
             .rsplit_once('\n')
             .ok_or(TranslationError::Runtime(SETUP_FAILED))?;
-        let website = Url::parse(effective_url).map_err(|_| TranslationError::Runtime(SETUP_FAILED))?;
+        let website =
+            Url::parse(effective_url).map_err(|_| TranslationError::Runtime(SETUP_FAILED))?;
         if self.endpoint == WEBSITE
             && (website.scheme() != "https"
                 || !website
@@ -105,8 +106,9 @@ impl TranslationBackend for BingBackend {
 
         let (response, status) = request(endpoint.as_str(), &config)?;
         check_status(status)?;
-        let response: Value = serde_json::from_slice(&response)
-            .map_err(|_| TranslationError::Runtime("Bing returned an invalid translation response."))?;
+        let response: Value = serde_json::from_slice(&response).map_err(|_| {
+            TranslationError::Runtime("Bing returned an invalid translation response.")
+        })?;
         if response["ShowCaptcha"] == true {
             return Err(TranslationError::Runtime(
                 "Bing Translator requires verification. Try again later.",

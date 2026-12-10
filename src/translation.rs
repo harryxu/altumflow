@@ -53,6 +53,15 @@ impl Provider {
         }
     }
 
+    /// SVG data for the provider's brand icon, or `None` when the provider has no icon.
+    pub fn icon(self) -> Option<&'static [u8]> {
+        match self {
+            Self::Google => Some(include_bytes!("../assets/providers/google.svg")),
+            Self::Bing => Some(include_bytes!("../assets/providers/bing.svg")),
+            Self::Ecdict => None,
+        }
+    }
+
     pub fn index(self) -> usize {
         match self {
             Self::Google => 0,
@@ -105,4 +114,18 @@ pub trait TranslationBackend: Send + Sync {
         source_language: Option<Language>,
         target: Language,
     ) -> Result<Translation, TranslationError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Provider;
+
+    #[test]
+    fn provider_icons_are_svg_or_absent() {
+        for provider in [Provider::Google, Provider::Bing] {
+            let icon = provider.icon().expect("provider has an icon");
+            assert!(std::str::from_utf8(icon).unwrap().starts_with("<svg"));
+        }
+        assert!(Provider::Ecdict.icon().is_none());
+    }
 }

@@ -59,9 +59,7 @@ impl TranslationBackend for EcdictBackend {
         }
 
         let conn = Connection::open_with_flags(&self.db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| {
-                TranslationError::Runtime("Could not open the local ECDICT database.")
-            })?;
+            .map_err(|_| TranslationError::Runtime("Could not open the local ECDICT database."))?;
 
         let entry = query_word(&conn, cleaned)?.or_else(|| {
             let sw = strip_word(cleaned);
@@ -152,13 +150,7 @@ pub(crate) fn download_database(
     let _ = fs::remove_file(&archive_path);
 
     let mut child = Command::new("curl")
-        .args([
-            "-L",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--output",
-        ])
+        .args(["-L", "--fail", "--silent", "--show-error", "--output"])
         .arg(&archive_path)
         .arg(ECDICT_ARCHIVE_URL)
         .stdin(Stdio::null())
@@ -233,13 +225,10 @@ pub(crate) fn extract_stardict_db(
 
     let entry_index = (0..archive.len())
         .find(|&index| {
-            archive
-                .by_index(index)
-                .ok()
-                .is_some_and(|entry| {
-                    !entry.is_dir()
-                        && Path::new(entry.name()).file_name() == Some(OsStr::new("stardict.db"))
-                })
+            archive.by_index(index).ok().is_some_and(|entry| {
+                !entry.is_dir()
+                    && Path::new(entry.name()).file_name() == Some(OsStr::new("stardict.db"))
+            })
         })
         .ok_or_else(|| "The downloaded archive does not contain stardict.db.".to_owned())?;
 

@@ -45,16 +45,32 @@ async fn search_filters_sidebar_and_auto_selects_matching_provider(cx: &mut Test
         window.render_frame(cx);
         assert!(window.try_find(("font-size", 20usize)).is_some());
         assert!(window.try_find("open-config-directory").is_some());
-        assert!(window.try_find(("provider-enabled", Provider::Google.index())).is_some());
-        assert!(window.try_find(("provider-enabled", Provider::Bing.index())).is_some());
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Google.index()))
+                .is_some()
+        );
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Bing.index()))
+                .is_some()
+        );
     })
     .unwrap();
 
     type_search(handle, &view, "bing", cx);
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find(("font-size", 20usize)).is_none());
-        assert!(window.try_find(("provider-enabled", Provider::Google.index())).is_none());
-        assert!(window.try_find(("provider-enabled", Provider::Bing.index())).is_some());
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Google.index()))
+                .is_none()
+        );
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Bing.index()))
+                .is_some()
+        );
     })
     .unwrap();
 
@@ -62,8 +78,16 @@ async fn search_filters_sidebar_and_auto_selects_matching_provider(cx: &mut Test
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find(("font-size", 20usize)).is_some());
         assert!(window.try_find("open-config-directory").is_some());
-        assert!(window.try_find(("provider-enabled", Provider::Google.index())).is_some());
-        assert!(window.try_find(("provider-enabled", Provider::Bing.index())).is_some());
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Google.index()))
+                .is_some()
+        );
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Bing.index()))
+                .is_some()
+        );
     })
     .unwrap();
 }
@@ -110,8 +134,16 @@ async fn search_no_results_and_escape_clears_before_closing(cx: &mut TestAppCont
     type_search(handle, &view, "zzzz-no-such-setting", cx);
     cx.update_window(handle, |_, window, cx| {
         assert!(window.try_find(("font-size", 20usize)).is_none());
-        assert!(window.try_find(("provider-enabled", Provider::Google.index())).is_none());
-        assert!(window.try_find(("provider-enabled", Provider::Bing.index())).is_none());
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Google.index()))
+                .is_none()
+        );
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Bing.index()))
+                .is_none()
+        );
         window.press("escape", cx);
         window.render_frame(cx);
     })
@@ -120,7 +152,11 @@ async fn search_no_results_and_escape_clears_before_closing(cx: &mut TestAppCont
 
     cx.update_window(handle, |_, window, cx| {
         assert!(window.try_find(("font-size", 20usize)).is_some());
-        assert!(window.try_find(("provider-enabled", Provider::Bing.index())).is_some());
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Bing.index()))
+                .is_some()
+        );
         window.press("escape", cx);
     })
     .unwrap();
@@ -166,7 +202,11 @@ async fn ecdict_panel_shows_language_note_and_database_states(cx: &mut TestAppCo
     type_search(handle, &view, "ecdict", cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find(("provider-enabled", Provider::Ecdict.index())).is_some());
+        assert!(
+            window
+                .try_find(("provider-enabled", Provider::Ecdict.index()))
+                .is_some()
+        );
         assert!(window.try_find("ecdict-download").is_some());
         assert!(window.try_find("ecdict-delete").is_none());
     })
