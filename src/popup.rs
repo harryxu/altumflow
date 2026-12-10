@@ -11,6 +11,7 @@ use gpui::{
     component::{
         IndexPath,
         input::{InputEvent, TextareaState},
+        searchable_list::SearchableVec,
         select::{SelectEvent, SelectState},
         window_paddings,
     },
@@ -52,7 +53,7 @@ impl Default for PopupSession {
     }
 }
 
-type LanguageSelect = SelectState<Vec<SelectOption<Option<Language>>>>;
+type LanguageSelect = SelectState<SearchableVec<SelectOption<Option<Language>>>>;
 
 pub struct Popup {
     source: Entity<TextareaState>,
@@ -445,8 +446,15 @@ impl Popup {
             }))
             .collect();
         let selected = options.iter().position(|option| option.value == selected);
-        let select =
-            cx.new(|cx| SelectState::new(options, selected.map(IndexPath::new), window, cx));
+        let select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(options),
+                selected.map(IndexPath::new),
+                window,
+                cx,
+            )
+            .searchable(true)
+        });
         cx.subscribe_in(&select, window, move |popup, _, event, window, cx| {
             if let SelectEvent::Confirm(Some(language)) = event {
                 let (next_source, next_target) = if source {

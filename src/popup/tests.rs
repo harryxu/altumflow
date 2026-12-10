@@ -618,3 +618,29 @@ async fn failed_host_pin_shows_warning_without_touching_compositor(cx: &mut Test
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn language_select_filters_options_by_search_query(cx: &mut TestAppContext) {
+    let (handle, _) = open_popup(Some(Language::English), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("target-language", cx);
+        window.render_frame(cx);
+        window.input("jap", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_languages(window, "English", "Japanese");
+    })
+    .unwrap();
+}
