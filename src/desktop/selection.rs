@@ -23,7 +23,7 @@ use wayland_protocols_wlr::data_control::v1::client::{
 };
 use wl_clipboard_rs::paste::{MimeType, select_mime_type};
 
-use super::MAX_SOURCE_BYTES;
+use crate::translation::MAX_SOURCE_BYTES;
 
 const SELECTION_TIMEOUT: Duration = Duration::from_millis(350);
 

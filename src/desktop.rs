@@ -3,6 +3,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
     time::Duration,
 };
@@ -19,10 +20,36 @@ pub use selection::Selection;
 
 pub const APP_ID: &str = "io.github.harryxu.Altumflow";
 const SHORTCUT_ID: &str = "translate-selection";
-pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
+
+/// Desktop compositor seam used by the translation popup.
+pub trait PopupHost: Send + Sync {
+    /// Returns `true` when the desktop compositor manages auto-dismiss and
+    /// initial pin restoration out-of-process.
+    fn manages_dismiss_and_pin_on_open(&self) -> bool;
+
+    /// Applies the popup's always-on-top pin state in the desktop compositor.
+    /// Call from a background executor because this may perform blocking IPC.
+    fn set_pinned(&self, pinned: bool, auto_dismiss: bool) -> Result<()>;
+}
+
+pub fn system_popup_host() -> Arc<dyn PopupHost> {
+    Arc::new(SystemPopupHost)
+}
+
+struct SystemPopupHost;
+
+impl PopupHost for SystemPopupHost {
+    fn manages_dismiss_and_pin_on_open(&self) -> bool {
+        is_hyprland()
+    }
+
+    fn set_pinned(&self, pinned: bool, auto_dismiss: bool) -> Result<()> {
+        set_popup_pinned(pinned, auto_dismiss)
+    }
+}
 
 #[cfg(target_os = "linux")]
-pub fn is_hyprland() -> bool {
+fn is_hyprland() -> bool {
     env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
         desktop
             .split(':')
@@ -55,7 +82,7 @@ return false
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn is_hyprland() -> bool {
+fn is_hyprland() -> bool {
     false
 }
 
@@ -158,7 +185,7 @@ pub fn cleanup_popup() {
 #[cfg(not(target_os = "linux"))]
 pub fn cleanup_popup() {}
 
-pub fn set_popup_pinned(pinned: bool, auto_dismiss: bool) -> Result<()> {
+fn set_popup_pinned(pinned: bool, auto_dismiss: bool) -> Result<()> {
     #[cfg(target_os = "linux")]
     if is_hyprland() {
         let script = format!(

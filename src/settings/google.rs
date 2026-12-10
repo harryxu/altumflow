@@ -17,9 +17,9 @@ use gpui::{
 };
 
 use crate::{
-    desktop::MAX_SOURCE_BYTES,
     translation::{
-        TranslationBackend, TranslationProvider, UnconfiguredBackend,
+        MAX_SOURCE_BYTES, TranslationBackend, TranslationProvider, UnconfiguredBackend,
+        clamp_paste_str,
         google::{FreeGoogleBackend, GOOGLE_PROVIDER, GoogleBackend},
     },
     ui::SelectOption,
@@ -471,11 +471,13 @@ impl GooglePanel {
                                     };
                                     let key = text.replace(['\r', '\n'], "");
                                     input.update(cx, |input, cx| {
-                                        let available = MAX_SOURCE_BYTES.saturating_sub(
-                                            input.value().len() - input.selected_range().len(),
+                                        let clamped = clamp_paste_str(
+                                            &key,
+                                            input.value().len(),
+                                            input.selected_range().len(),
+                                            MAX_SOURCE_BYTES,
                                         );
-                                        let end = key.floor_char_boundary(key.len().min(available));
-                                        input.replace(&key[..end], window, cx);
+                                        input.replace(clamped, window, cx);
                                     });
                                     true
                                 }

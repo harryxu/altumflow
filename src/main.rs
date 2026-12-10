@@ -6,17 +6,12 @@ mod settings;
 mod translation;
 mod ui;
 
-use std::{
-    cell::{Cell, RefCell},
-    env,
-    rc::Rc,
-    time::Instant,
-};
+use std::{cell::RefCell, env, rc::Rc, time::Instant};
 
 use anyhow::{Context as _, Result, bail};
 use desktop::{Command, Instance, Selection};
-use gpui::{AnyWindowHandle, AppContext as _, QuitMode, SharedString, WeakEntity, px, size};
-use popup::{Popup, PopupPreferences};
+use gpui::{AnyWindowHandle, AppContext as _, QuitMode, SharedString, WeakEntity, px};
+use popup::{Popup, PopupSession};
 use settings::AppSettings;
 
 fn main() -> Result<()> {
@@ -84,15 +79,10 @@ fn main() -> Result<()> {
                 .detach();
             let auto_dismiss =
                 env::var_os("ALTUMFLOW_KEEP_POPUP_OPEN").as_deref() != Some("1".as_ref());
+            let popup_host = desktop::system_popup_host();
             cx.spawn(async move |cx| {
                 let _instance = instance;
-                let dimensions = Rc::new(Cell::new(size(px(520.), px(508.))));
-                let (config, provider_ids) = cx.update(|cx| {
-                    let settings = settings.read(cx);
-                    (settings.config(), settings.provider_ids())
-                });
-                let preferences =
-                    Rc::new(RefCell::new(PopupPreferences::load(&config, &provider_ids)));
+                let session = Rc::new(RefCell::new(PopupSession::default()));
                 let mut popup: Option<(AnyWindowHandle, WeakEntity<Popup>)> = None;
                 let mut selection = Selection::default();
                 while let Ok(command) = receiver.recv().await {
@@ -137,7 +127,8 @@ fn main() -> Result<()> {
                                 .background_executor()
                                 .spawn(async { desktop::focus_popup() })
                                 .await;
-                        if (focused || preferences.borrow().pinned)
+                        let pinned = cx.update(|cx| settings.read(cx).popup_pinned());
+                        if (focused || pinned)
                             && handle
                                 .update(cx, |_, window, cx| {
                                     view.update(cx, |popup, cx| {
@@ -152,7 +143,7 @@ fn main() -> Result<()> {
                         // Reopen on the active desktop when focusing it did not work.
                         let _ = handle.update(cx, |_, window, _| window.remove_window());
                     }
-                    let pinned = preferences.borrow().pinned;
+                    let pinned = cx.update(|cx| settings.read(cx).popup_pinned());
                     if let Err(error) = cx
                         .background_executor()
                         .spawn(async move { desktop::prepare_popup(auto_dismiss, pinned) })
@@ -164,9 +155,9 @@ fn main() -> Result<()> {
                         .update(|cx| {
                             Popup::open(
                                 source,
-                                dimensions.clone(),
-                                preferences.clone(),
+                                session.clone(),
                                 settings.clone(),
+                                popup_host.clone(),
                                 started,
                                 auto_dismiss,
                                 cx,

@@ -24,3 +24,6 @@ A named translation service or local dictionary shown in Altumflow with its own 
 
 **Translation backend**  
 A service or data source that provides a translation for the **source text**.
+
+**Translation workflow**  
+The platform-independent progression from receiving or editing **source text** and choosing languages, to dispatching requests across **translation providers** and resolving the current **translated text** or errors.

@@ -9,8 +9,44 @@ pub(crate) mod bing;
 pub(crate) mod ecdict;
 pub(crate) mod google;
 mod http;
+pub mod workflow;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
+
+/// Returns the UTF-8-safe prefix of `pasted` that fits within `max_bytes`
+/// when replacing `selected_len` bytes in text of `current_len` bytes.
+pub fn clamp_paste_str(
+    pasted: &str,
+    current_len: usize,
+    selected_len: usize,
+    max_bytes: usize,
+) -> &str {
+    let available = max_bytes.saturating_sub(current_len.saturating_sub(selected_len));
+    let end = pasted.floor_char_boundary(pasted.len().min(available));
+    &pasted[..end]
+}
+
+/// Returns the byte range to remove near `cursor` when `text` exceeds `max_bytes`,
+/// without splitting a UTF-8 code point.
+pub fn overflow_removal_range(
+    text: &str,
+    cursor: usize,
+    max_bytes: usize,
+) -> Option<std::ops::Range<usize>> {
+    let overflow = text.len().checked_sub(max_bytes)?;
+    if overflow == 0 {
+        return None;
+    }
+    let end = if cursor >= overflow && cursor <= text.len() {
+        cursor
+    } else {
+        text.len()
+    };
+    let start = text.floor_char_boundary(end - overflow);
+    Some(start..end)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
     English,
     Chinese,

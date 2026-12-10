@@ -1,6 +1,5 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -9,7 +8,9 @@ use gpui::{AnyElement, App, Context, TestAppContext, Window, div, test::TestWind
 
 use super::*;
 use crate::{
-    settings::{ProviderPanel, ProviderSettings, SettingsWindow},
+    settings::{
+        ProviderPanel, ProviderSettings, SettingsWindow, preferences::ConfigFile,
+    },
     translation::{
         ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
         UnconfiguredBackend,
@@ -116,10 +117,50 @@ impl ProviderPanel for StubPanel {
     }
 }
 
+#[derive(Default)]
+struct FakePopupHost {
+    manages_dismiss_and_pin: bool,
+    fail_pin: bool,
+    pin_calls: Mutex<Vec<(bool, bool)>>,
+}
+
+impl PopupHost for FakePopupHost {
+    fn manages_dismiss_and_pin_on_open(&self) -> bool {
+        self.manages_dismiss_and_pin
+    }
+
+    fn set_pinned(&self, pinned: bool, auto_dismiss: bool) -> anyhow::Result<()> {
+        self.pin_calls.lock().unwrap().push((pinned, auto_dismiss));
+        if self.fail_pin {
+            anyhow::bail!("fake compositor pin error");
+        }
+        Ok(())
+    }
+}
+
 async fn open_popup_with(
     source_language: Option<Language>,
     config: ConfigFile,
     providers: Vec<Rc<dyn ProviderSettings>>,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<Popup>, Entity<AppSettings>) {
+    open_popup_with_host(
+        source_language,
+        config,
+        providers,
+        Arc::new(FakePopupHost::default()),
+        false,
+        cx,
+    )
+    .await
+}
+
+async fn open_popup_with_host(
+    source_language: Option<Language>,
+    config: ConfigFile,
+    providers: Vec<Rc<dyn ProviderSettings>>,
+    host: Arc<dyn PopupHost>,
+    auto_dismiss: bool,
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<Popup>, Entity<AppSettings>) {
     let (settings, open) = cx.update(|cx| {
@@ -128,16 +169,14 @@ async fn open_popup_with(
         let settings = cx.new(|cx| AppSettings::with_providers(config, providers, cx));
         let open = Popup::open(
             Ok(None),
-            Rc::new(Cell::new(size(px(520.), px(508.)))),
-            Rc::new(RefCell::new(PopupPreferences {
+            Rc::new(RefCell::new(PopupSession {
                 source: source_language,
-                target: Language::Chinese,
-                expanded: HashMap::new(),
-                pinned: false,
+                ..PopupSession::default()
             })),
             settings.clone(),
+            host,
             Instant::now(),
-            false,
+            auto_dismiss,
             cx,
         );
         (settings, open)
@@ -345,19 +384,29 @@ async fn popup_preferences_persist_to_injected_config_file(cx: &mut TestAppConte
         Arc::new(RecordingBackend::default()),
     )];
 
-    let (handle, view, _) =
+    let (handle, _, _) =
         open_popup_with(Some(Language::English), config.clone(), providers, cx).await;
     cx.update_window(handle, |_, window, cx| {
-        view.update(cx, |popup, cx| {
-            popup.set_provider_expanded(STUB_READY, false, window, cx);
-            popup.set_pinned(true, cx);
-        });
+        window.render_frame(cx);
+        window.click("pin", cx);
+        window.click("provider-stub-ready", cx);
     })
     .unwrap();
+    cx.run_until_parked();
 
-    let reloaded = PopupPreferences::load(&config, &[STUB_READY]);
-    assert!(!reloaded.is_expanded(STUB_READY));
-    assert!(reloaded.pinned);
+    let reloaded = cx.update(|cx| {
+        let providers = vec![StubProviderSettings::new(
+            STUB_READY,
+            "Ready Stub",
+            Arc::new(RecordingBackend::default()),
+        )];
+        cx.new(|cx| AppSettings::with_providers(config, providers, cx))
+    });
+    cx.update(|cx| {
+        let settings = reloaded.read(cx);
+        assert!(settings.popup_pinned());
+        assert!(!settings.provider_expanded(STUB_READY));
+    });
 
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -419,7 +468,7 @@ async fn drag_reorders_providers_persists_and_preserves_translations(cx: &mut Te
         StubProviderSettings::new(stub_c, "Stub C", backend_c.clone()),
     ];
 
-    let (handle, view, settings) =
+    let (handle, _, settings) =
         open_popup_with(Some(Language::English), config.clone(), providers, cx).await;
 
     cx.update_window(handle, |_, window, cx| {
@@ -444,7 +493,7 @@ async fn drag_reorders_providers_persists_and_preserves_translations(cx: &mut Te
         // Clicking the drag handle without dragging must not collapse the card.
         window.click("provider-drag-stub-c", cx);
         window.render_frame(cx);
-        assert!(view.read(cx).preferences.borrow().is_expanded(stub_c));
+        assert!(settings.read(cx).provider_expanded(stub_c));
 
         // Drag Stub C onto Stub A to move Stub C above Stub A.
         window.drag_to("provider-drag-stub-c", "provider-stub-a", cx);
@@ -457,8 +506,8 @@ async fn drag_reorders_providers_persists_and_preserves_translations(cx: &mut Te
         let a_y = window.find("provider-stub-a").bounds().origin.y;
         let c_y = window.find("provider-stub-c").bounds().origin.y;
         assert!(c_y < a_y);
-        assert!(view.read(cx).preferences.borrow().is_expanded(stub_a));
-        assert!(view.read(cx).preferences.borrow().is_expanded(stub_c));
+        assert!(settings.read(cx).provider_expanded(stub_a));
+        assert!(settings.read(cx).provider_expanded(stub_c));
 
         // Ctrl+Shift+C copies the newly first provider's translation.
         window.press("ctrl-shift-c", cx);
@@ -520,4 +569,52 @@ async fn single_visible_provider_hides_drag_handle(cx: &mut TestAppContext) {
         assert!(window.try_find("provider-drag-stub-ready").is_none());
     })
     .unwrap();
+}
+
+#[gpui::test]
+async fn failed_host_pin_shows_warning_without_touching_compositor(cx: &mut TestAppContext) {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-popup-pin-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+    let host = Arc::new(FakePopupHost {
+        manages_dismiss_and_pin: false,
+        fail_pin: true,
+        pin_calls: Mutex::new(Vec::new()),
+    });
+    let providers = vec![StubProviderSettings::new(
+        STUB_READY,
+        "Ready Stub",
+        Arc::new(RecordingBackend::default()),
+    )];
+    let (handle, view, settings) = open_popup_with_host(
+        Some(Language::English),
+        config,
+        providers,
+        host.clone(),
+        true,
+        cx,
+    )
+    .await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).pin_warning, None);
+        window.click("pin", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(*host.pin_calls.lock().unwrap(), vec![(true, true)]);
+    cx.update(|cx| {
+        assert!(settings.read(cx).popup_pinned());
+        assert_eq!(
+            view.read(cx).pin_warning,
+            Some("Could not change the window’s stacking order.")
+        );
+    });
+
+    let _ = std::fs::remove_dir_all(dir);
 }

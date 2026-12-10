@@ -4,7 +4,7 @@ mod general;
 mod google;
 pub(crate) mod preferences;
 
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle,
@@ -101,6 +101,8 @@ pub struct AppSettings {
     config: ConfigFile,
     general: Entity<GeneralSettings>,
     providers: Vec<Rc<dyn ProviderSettings>>,
+    expanded_providers: HashMap<ProviderId, bool>,
+    popup_pinned: bool,
     window: Rc<WindowState>,
 }
 
@@ -124,6 +126,15 @@ impl AppSettings {
         cx: &mut Context<Self>,
     ) -> Self {
         let providers = apply_saved_order(&config, providers);
+        let saved = config.load();
+        let mut expanded_providers = HashMap::new();
+        for entry in &providers {
+            let id = entry.provider().id();
+            if let Some(value) = saved["translators"][id.as_str()]["expanded"].as_bool() {
+                expanded_providers.insert(id, value);
+            }
+        }
+        let popup_pinned = saved["popup"]["pinned"].as_bool().unwrap_or_default();
         for provider in &providers {
             provider.subscribe_changes(cx);
         }
@@ -131,12 +142,52 @@ impl AppSettings {
             general: cx.new(|_| GeneralSettings::load(config.clone())),
             config,
             providers,
+            expanded_providers,
+            popup_pinned,
             window: Rc::default(),
         }
     }
 
-    pub(crate) fn config(&self) -> ConfigFile {
-        self.config.clone()
+    pub fn popup_pinned(&self) -> bool {
+        self.popup_pinned
+    }
+
+    pub fn set_popup_pinned(
+        &mut self,
+        pinned: bool,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<()> {
+        self.popup_pinned = pinned;
+        cx.notify();
+        self.config
+            .save_section(&["popup"], serde_json::json!({ "pinned": pinned }))
+    }
+
+    pub fn provider_expanded(&self, provider: ProviderId) -> bool {
+        self.expanded_providers
+            .get(&provider)
+            .copied()
+            .unwrap_or(true)
+    }
+
+    pub fn set_provider_expanded(
+        &mut self,
+        provider: ProviderId,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.provider_expanded(provider) == expanded {
+            return false;
+        }
+        self.expanded_providers.insert(provider, expanded);
+        if let Err(error) = self.config.save_section(
+            &["translators", provider.as_str()],
+            serde_json::json!({ "expanded": expanded }),
+        ) {
+            eprintln!("Could not save the translation provider panel state: {error}");
+        }
+        cx.notify();
+        true
     }
 
     pub fn provider_ids(&self) -> Vec<ProviderId> {
