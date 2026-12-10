@@ -253,11 +253,11 @@ impl Popup {
             })
     }
 
-    fn content(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn source_section(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let text_size = self.settings.read(cx).font_size(cx);
         let source_text = self.source.read(cx).value();
-        let source = div()
+        let card = div()
             .rounded(theme.radius_lg)
             .bg(theme.muted)
             .p(px(11.))
@@ -312,8 +312,12 @@ impl Popup {
                     .value(source_text)
                     .into_any_element()
             });
+        div().flex_shrink_0().px(px(10.)).pt(px(8.)).child(card)
+    }
+
+    fn language_bar(&self, cx: &Context<Self>) -> impl IntoElement {
         let has_source_language = self.workflow.source_language().is_some();
-        let languages = div()
+        div()
             .flex()
             .items_center()
             .gap(px(8.))
@@ -345,7 +349,37 @@ impl Popup {
                     .accessibility_label("Target language")
                     .flex_1()
                     .min_w(px(0.)),
-            );
+            )
+    }
+
+    fn empty_providers_notice(&self, any_enabled: bool, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .rounded(theme.radius_lg)
+            .bg(theme.muted)
+            .p(px(12.))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(8.))
+            .child(div().text_color(theme.muted_foreground).child(
+                if any_enabled {
+                    "No translation providers are configured."
+                } else {
+                    "No translation providers are enabled."
+                },
+            ))
+            .child(
+                Button::new("open-provider-settings")
+                    .label("Open Settings")
+                    .small()
+                    .on_click(cx.listener(|popup, _, window, cx| {
+                        popup.open_settings(window, cx);
+                    })),
+            )
+    }
+
+    fn results_scroll(&self, cx: &Context<Self>) -> impl IntoElement {
         let settings = self.settings.read(cx);
         let all_providers = settings.provider_ids();
         let providers: Vec<ProviderId> = all_providers
@@ -355,8 +389,7 @@ impl Popup {
             .collect();
         let no_available_providers = providers.is_empty();
         let reorderable = providers.len() > 1;
-        let source = div().flex_shrink_0().px(px(10.)).pt(px(8.)).child(source);
-        let scroll = div()
+        div()
             .id("translation-scroll")
             .flex_1()
             .min_h(px(0.))
@@ -368,7 +401,7 @@ impl Popup {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(languages)
+                    .child(self.language_bar(cx))
                     .children(
                         providers
                             .into_iter()
@@ -379,41 +412,21 @@ impl Popup {
                             .iter()
                             .copied()
                             .any(|provider| settings.provider_enabled(provider, cx));
-                        content.child(
-                            div()
-                                .rounded(theme.radius_lg)
-                                .bg(theme.muted)
-                                .p(px(12.))
-                                .flex()
-                                .flex_col()
-                                .items_start()
-                                .gap(px(8.))
-                                .child(div().text_color(theme.muted_foreground).child(
-                                    if any_enabled {
-                                        "No translation providers are configured."
-                                    } else {
-                                        "No translation providers are enabled."
-                                    },
-                                ))
-                                .child(
-                                    Button::new("open-provider-settings")
-                                        .label("Open Settings")
-                                        .small()
-                                        .on_click(cx.listener(|popup, _, window, cx| {
-                                            popup.open_settings(window, cx);
-                                        })),
-                                ),
-                        )
+                        content.child(self.empty_providers_notice(any_enabled, cx))
                     }),
             )
-            .overflow_y_scrollbar();
+            .overflow_y_scrollbar()
+    }
+
+    fn toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
         let pinned = self.settings.read(cx).popup_pinned();
         let pin_icon = if pinned {
             Icon::new(AssetIconName::Pin)
         } else {
             Icon::new(AssetIconName::Pin).text_color(theme.muted_foreground)
         };
-        let toolbar = div()
+        div()
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -462,7 +475,10 @@ impl Popup {
                     .accessibility_label("Close")
                     .tooltip("Close")
                     .on_click(|_, window, _| window.remove_window()),
-            );
+            )
+    }
+
+    fn content(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         div()
             .id("translation-popup")
             .size_full()
@@ -485,12 +501,12 @@ impl Popup {
             }))
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
-            .child(toolbar)
+            .child(self.toolbar(cx))
             .children(
                 self.pin_warning
                     .map(|warning| Alert::warning("pin-warning", warning)),
             )
-            .child(source)
-            .child(scroll)
+            .child(self.source_section(cx))
+            .child(self.results_scroll(cx))
     }
 }
