@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Context, Entity, EventEmitter, Window,
+    AnyElement, App, Context, Entity, EventEmitter, Window,
     base::Disableable,
     component::{
         ActiveTheme, IndexPath, Sizable,
@@ -19,13 +19,16 @@ use gpui::{
 use crate::{
     desktop::MAX_SOURCE_BYTES,
     translation::{
-        TranslationBackend, UnconfiguredBackend,
-        google::{FreeGoogleBackend, GoogleBackend},
+        TranslationBackend, TranslationProvider, UnconfiguredBackend,
+        google::{FreeGoogleBackend, GOOGLE_PROVIDER, GoogleBackend},
     },
     ui::SelectOption,
 };
 
-use super::{matches_query, preferences::ConfigFile};
+use super::{
+    AppSettings, ProviderChanged, ProviderPanel, ProviderSettings, SettingsWindow, matches_query,
+    preferences::{ConfigFile, ProviderToggle},
+};
 
 const GOOGLE_CREDENTIAL: &str = "io.github.harryxu.Altumflow/google-cloud-translation";
 const API_LIBRARY: &str = "https://console.cloud.google.com/apis/library/translate.googleapis.com";
@@ -89,15 +92,70 @@ impl Mode {
     }
 }
 
-pub(super) struct GoogleSettingsChanged;
-
-impl EventEmitter<GoogleSettingsChanged> for GoogleSettings {}
-
-pub(super) struct GoogleSettings {
-    enabled: bool,
-    mode: Mode,
+pub(super) fn provider_settings(
     preferences: ConfigFile,
-    preferences_save_failed: bool,
+    cx: &mut Context<AppSettings>,
+) -> Rc<dyn ProviderSettings> {
+    let entity = cx.new(|cx| GoogleSettings::load(preferences, cx));
+    Rc::new(GoogleProviderSettings(entity))
+}
+
+struct GoogleProviderSettings(Entity<GoogleSettings>);
+
+impl ProviderSettings for GoogleProviderSettings {
+    fn provider(&self) -> &dyn TranslationProvider {
+        &GOOGLE_PROVIDER
+    }
+
+    fn is_enabled(&self, cx: &App) -> bool {
+        self.0.read(cx).is_enabled()
+    }
+
+    fn set_enabled(&self, enabled: bool, cx: &mut App) {
+        self.0
+            .update(cx, |settings, cx| settings.set_enabled(enabled, cx));
+    }
+
+    fn backend(&self, cx: &App) -> Option<Arc<dyn TranslationBackend>> {
+        self.0.read(cx).backend()
+    }
+
+    fn subscribe_changes(&self, cx: &mut Context<AppSettings>) {
+        cx.subscribe(&self.0, |_, _, event: &ProviderChanged, cx| {
+            cx.emit(*event);
+        })
+        .detach();
+    }
+
+    fn open_panel(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Box<dyn ProviderPanel> {
+        let panel = cx.new(|cx| GooglePanel::new(self.0.clone(), window, cx));
+        cx.observe(&self.0, |_, _, cx| cx.notify()).detach();
+        cx.observe(&panel, |_, _, cx| cx.notify()).detach();
+        Box::new(GooglePanelHandle(panel))
+    }
+}
+
+struct GooglePanelHandle(Entity<GooglePanel>);
+
+impl ProviderPanel for GooglePanelHandle {
+    fn has_match(&self, query: &str, cx: &App) -> bool {
+        GooglePanel::has_match(&self.0, query, cx)
+    }
+
+    fn render(&self, query: &str, cx: &App) -> AnyElement {
+        GooglePanel::render_panel(&self.0, query, cx).into_any_element()
+    }
+}
+
+impl EventEmitter<ProviderChanged> for GoogleSettings {}
+
+struct GoogleSettings {
+    toggle: ProviderToggle,
+    mode: Mode,
     google: Option<Arc<GoogleBackend>>,
     key_is_persistent: bool,
     cloud_credentials_loaded: bool,
@@ -106,20 +164,17 @@ pub(super) struct GoogleSettings {
 }
 
 impl GoogleSettings {
-    pub(super) fn load(preferences: ConfigFile, cx: &mut Context<Self>) -> Self {
+    fn load(preferences: ConfigFile, cx: &mut Context<Self>) -> Self {
         let config = preferences.load();
-        let saved = &config["translators"]["google"];
-        let enabled = saved["enabled"].as_bool().unwrap_or(true);
+        let saved = &config["translators"][GOOGLE_PROVIDER.id().as_str()];
         let mode = if saved["mode"].as_str() == Some(Mode::Free.key()) {
             Mode::Free
         } else {
             Mode::Cloud
         };
         let mut settings = Self {
-            enabled,
+            toggle: ProviderToggle::load(&GOOGLE_PROVIDER, preferences),
             mode,
-            preferences,
-            preferences_save_failed: false,
             google: None,
             key_is_persistent: false,
             cloud_credentials_loaded: false,
@@ -157,12 +212,12 @@ impl GoogleSettings {
         .detach();
     }
 
-    pub(super) fn is_enabled(&self) -> bool {
-        self.enabled
+    fn is_enabled(&self) -> bool {
+        self.toggle.is_enabled()
     }
 
-    pub(super) fn backend(&self) -> Option<Arc<dyn TranslationBackend>> {
-        if !self.enabled {
+    fn backend(&self) -> Option<Arc<dyn TranslationBackend>> {
+        if !self.toggle.is_enabled() {
             return None;
         }
         match self.mode {
@@ -180,32 +235,28 @@ impl GoogleSettings {
         }
     }
 
-    pub(super) fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+    fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.set_preferences(enabled, self.mode, cx);
     }
 
     fn set_preferences(&mut self, enabled: bool, mode: Mode, cx: &mut Context<Self>) {
-        if self.enabled == enabled && self.mode == mode && !self.preferences_save_failed {
+        if self.toggle.is_enabled() == enabled && self.mode == mode && !self.toggle.save_failed() {
             return;
         }
-        let previous = self.enabled.then_some(self.mode);
-        self.enabled = enabled;
+        let previous = self.toggle.is_enabled().then_some(self.mode);
         self.mode = mode;
         if mode == Mode::Cloud {
             self.load_cloud_credentials(cx);
         }
-        self.preferences_save_failed = self
-            .preferences
-            .save_section(
-                &["translators", "google"],
-                serde_json::json!({
-                    "enabled": self.enabled,
-                    "mode": self.mode.key(),
-                }),
-            )
-            .is_err();
-        if previous != self.enabled.then_some(self.mode) {
-            cx.emit(GoogleSettingsChanged);
+        self.toggle.save_fields(
+            enabled,
+            serde_json::json!({
+                "enabled": enabled,
+                "mode": self.mode.key(),
+            }),
+        );
+        if previous != self.toggle.is_enabled().then_some(self.mode) {
+            cx.emit(ProviderChanged(GOOGLE_PROVIDER.id()));
         }
         cx.notify();
     }
@@ -213,8 +264,8 @@ impl GoogleSettings {
     fn replace_google(&mut self, backend: Option<Arc<GoogleBackend>>, cx: &mut Context<Self>) {
         if self.google != backend {
             self.google = backend;
-            if self.enabled && self.mode == Mode::Cloud {
-                cx.emit(GoogleSettingsChanged);
+            if self.toggle.is_enabled() && self.mode == Mode::Cloud {
+                cx.emit(ProviderChanged(GOOGLE_PROVIDER.id()));
             }
         }
     }
@@ -285,14 +336,14 @@ impl GoogleSettings {
 
 type ModeSelect = SelectState<Vec<SelectOption<Mode>>>;
 
-pub(super) struct GooglePanel {
+struct GooglePanel {
     credentials: Entity<GoogleSettings>,
     key_input: Entity<InputState>,
     mode: Entity<ModeSelect>,
 }
 
 impl GooglePanel {
-    pub(super) fn new(
+    fn new(
         credentials: Entity<GoogleSettings>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -331,7 +382,8 @@ impl GooglePanel {
         cx.subscribe(&mode, |view: &mut Self, _, event, cx| {
             if let SelectEvent::Confirm(Some(mode)) = event {
                 view.credentials.update(cx, |settings, cx| {
-                    settings.set_preferences(settings.enabled, *mode, cx);
+                    let enabled = settings.toggle.is_enabled();
+                    settings.set_preferences(enabled, *mode, cx);
                 });
             }
         })
@@ -361,7 +413,7 @@ impl GooglePanel {
 }
 
 impl GooglePanel {
-    pub(super) fn has_match(entity: &Entity<Self>, query: &str, cx: &App) -> bool {
+    fn has_match(entity: &Entity<Self>, query: &str, cx: &App) -> bool {
         let mode = entity.read(cx).credentials.read(cx).mode;
         Self::matches_api_mode(query)
             || (mode == Mode::Cloud
@@ -496,17 +548,13 @@ impl GooglePanel {
             )
     }
 
-    pub(super) fn render_panel(
-        entity: &Entity<Self>,
-        query: &str,
-        cx: &App,
-    ) -> impl IntoElement + use<> {
+    fn render_panel(entity: &Entity<Self>, query: &str, cx: &App) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let panel = entity.read(cx);
         let mode_select = panel.mode.clone();
         let settings = panel.credentials.read(cx);
         let mode = settings.mode;
-        let preferences_save_failed = settings.preferences_save_failed;
+        let preferences_save_failed = settings.toggle.save_failed();
 
         let show_api_mode = Self::matches_api_mode(query);
         let show_cloud_key = mode == Mode::Cloud && Self::matches_cloud_key(query);

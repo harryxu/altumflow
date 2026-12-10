@@ -1,6 +1,7 @@
 use std::{
     fs,
     path::PathBuf,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -8,7 +9,7 @@ use std::{
 };
 
 use gpui::{
-    App, Context, Entity, EventEmitter,
+    AnyElement, App, Context, Entity, EventEmitter, Window,
     component::{
         ActiveTheme, Sizable,
         alert::Alert,
@@ -22,11 +23,14 @@ use gpui::{
 };
 
 use crate::translation::{
-    Provider, TranslationBackend, UnconfiguredBackend,
-    ecdict::{self, DownloadStage, EcdictBackend},
+    TranslationBackend, TranslationProvider, UnconfiguredBackend,
+    ecdict::{self, DownloadStage, ECDICT_PROVIDER, EcdictBackend, MISSING_DATABASE_ERROR},
 };
 
-use super::{ProviderChanged, matches_query, preferences::ConfigFile};
+use super::{
+    AppSettings, ProviderChanged, ProviderPanel, ProviderSettings, SettingsWindow, matches_query,
+    preferences::{ConfigFile, ProviderToggle},
+};
 
 const ECDICT_KEYWORDS: &[&str] = &[
     "ECDICT",
@@ -46,72 +50,113 @@ enum DownloadState {
     },
 }
 
-pub(super) struct EcdictSettings {
-    enabled: bool,
+pub(super) fn provider_settings(
+    preferences: ConfigFile,
+    cx: &mut Context<AppSettings>,
+) -> Rc<dyn ProviderSettings> {
+    let entity = cx.new(|_| EcdictSettings::load(preferences));
+    Rc::new(EcdictProviderSettings(entity))
+}
+
+#[cfg(test)]
+pub(super) fn provider_settings_with_db_path(
+    preferences: ConfigFile,
+    db_path: Option<PathBuf>,
+    cx: &mut Context<AppSettings>,
+) -> Rc<dyn ProviderSettings> {
+    let entity = cx.new(|_| EcdictSettings::with_db_path(preferences, db_path));
+    Rc::new(EcdictProviderSettings(entity))
+}
+
+struct EcdictProviderSettings(Entity<EcdictSettings>);
+
+impl ProviderSettings for EcdictProviderSettings {
+    fn provider(&self) -> &dyn TranslationProvider {
+        &ECDICT_PROVIDER
+    }
+
+    fn is_enabled(&self, cx: &App) -> bool {
+        self.0.read(cx).is_enabled()
+    }
+
+    fn set_enabled(&self, enabled: bool, cx: &mut App) {
+        self.0
+            .update(cx, |settings, cx| settings.set_enabled(enabled, cx));
+    }
+
+    fn backend(&self, cx: &App) -> Option<Arc<dyn TranslationBackend>> {
+        self.0.read(cx).backend()
+    }
+
+    fn subscribe_changes(&self, cx: &mut Context<AppSettings>) {
+        cx.subscribe(&self.0, |_, _, event: &ProviderChanged, cx| {
+            cx.emit(*event);
+        })
+        .detach();
+    }
+
+    fn open_panel(
+        &self,
+        _: &mut Window,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Box<dyn ProviderPanel> {
+        cx.observe(&self.0, |_, _, cx| cx.notify()).detach();
+        Box::new(EcdictPanel(self.0.clone()))
+    }
+}
+
+struct EcdictPanel(Entity<EcdictSettings>);
+
+impl ProviderPanel for EcdictPanel {
+    fn has_match(&self, query: &str, _: &App) -> bool {
+        EcdictSettings::has_match(query)
+    }
+
+    fn render(&self, query: &str, cx: &App) -> AnyElement {
+        EcdictSettings::render_panel(&self.0, query, cx).into_any_element()
+    }
+}
+
+struct EcdictSettings {
+    toggle: ProviderToggle,
     db_path: Option<PathBuf>,
     download_state: DownloadState,
     action_error: Option<String>,
-    preferences: ConfigFile,
-    save_failed: bool,
 }
 
 impl EventEmitter<ProviderChanged> for EcdictSettings {}
 
 impl EcdictSettings {
-    pub(super) fn load(preferences: ConfigFile) -> Self {
+    fn load(preferences: ConfigFile) -> Self {
         Self::with_db_path(preferences, ecdict::default_database_path())
     }
 
-    pub(super) fn with_db_path(preferences: ConfigFile, db_path: Option<PathBuf>) -> Self {
-        let enabled = preferences.load()["translators"]["ecdict"]["enabled"]
-            .as_bool()
-            .unwrap_or(false);
+    fn with_db_path(preferences: ConfigFile, db_path: Option<PathBuf>) -> Self {
         Self {
-            enabled,
+            toggle: ProviderToggle::load(&ECDICT_PROVIDER, preferences),
             db_path,
             download_state: DownloadState::Idle,
             action_error: None,
-            preferences,
-            save_failed: false,
         }
     }
 
-    pub(super) fn is_enabled(&self) -> bool {
-        self.enabled
+    fn is_enabled(&self) -> bool {
+        self.toggle.is_enabled()
     }
 
-    pub(super) fn backend(&self) -> Option<Arc<dyn TranslationBackend>> {
-        if !self.enabled {
+    fn backend(&self) -> Option<Arc<dyn TranslationBackend>> {
+        if !self.toggle.is_enabled() {
             return None;
         }
         match &self.db_path {
             Some(path) => Some(Arc::new(EcdictBackend::new(path.clone()))),
-            None => Some(Arc::new(UnconfiguredBackend(
-                "Download the ECDICT database in Settings.",
-            ))),
+            None => Some(Arc::new(UnconfiguredBackend(MISSING_DATABASE_ERROR))),
         }
     }
 
-    pub(super) fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.enabled = enabled;
-        self.save_failed = self
-            .preferences
-            .save_section(
-                &["translators", "ecdict"],
-                serde_json::json!({"enabled": self.enabled}),
-            )
-            .is_err();
-        cx.emit(ProviderChanged(Provider::Ecdict));
-        cx.notify();
-    }
-
-    #[cfg(test)]
-    pub(super) fn set_db_path_for_test(
-        &mut self,
-        db_path: Option<PathBuf>,
-        cx: &mut Context<Self>,
-    ) {
-        self.db_path = db_path;
+    fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.toggle.set_enabled(enabled);
+        cx.emit(ProviderChanged(ECDICT_PROVIDER.id()));
         cx.notify();
     }
 
@@ -191,19 +236,15 @@ impl EcdictSettings {
         cx.notify();
     }
 
-    pub(super) fn has_match(query: &str) -> bool {
+    fn has_match(query: &str) -> bool {
         matches_query(query, ECDICT_KEYWORDS)
     }
 
-    pub(super) fn render_panel(
-        entity: &Entity<Self>,
-        query: &str,
-        cx: &App,
-    ) -> impl IntoElement + use<> {
+    fn render_panel(entity: &Entity<Self>, query: &str, cx: &App) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let show_panel = Self::has_match(query);
         let state = entity.read(cx);
-        let save_failed = state.save_failed;
+        let save_failed = state.toggle.save_failed();
         let action_error = state.action_error.clone();
         let db_path = state.db_path.clone();
         let db_size = db_path

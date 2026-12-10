@@ -7,8 +7,8 @@ pub(crate) mod preferences;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, FontWeight,
-    KeyBinding, Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    FontWeight, KeyBinding, Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
     component::{
         ActiveTheme, Icon, IconName, Sizable, TitleBar,
         button::{Button, ButtonVariants},
@@ -27,13 +27,10 @@ use gpui::{
 };
 
 use crate::{
-    translation::{Provider, TranslationBackend},
+    translation::{ProviderId, TranslationBackend, TranslationProvider},
     ui::{follow_system_appearance, provider_title, window_title},
 };
-use bing::BingSettings;
-use ecdict::EcdictSettings;
 use general::GeneralSettings;
-use google::{GooglePanel, GoogleSettings, GoogleSettingsChanged};
 use preferences::ConfigFile;
 
 const SETTINGS_ID: &str = "io.github.harryxu.Altumflow.Settings";
@@ -54,15 +51,39 @@ struct WindowState {
     handle: Cell<Option<AnyWindowHandle>>,
 }
 
-pub struct ProviderChanged(pub Provider);
+#[derive(Clone, Copy)]
+pub struct ProviderChanged(pub ProviderId);
 
 impl EventEmitter<ProviderChanged> for AppSettings {}
 
+pub(crate) trait ProviderSettings {
+    fn provider(&self) -> &dyn TranslationProvider;
+
+    fn is_enabled(&self, cx: &App) -> bool;
+
+    fn set_enabled(&self, enabled: bool, cx: &mut App);
+
+    fn backend(&self, cx: &App) -> Option<Arc<dyn TranslationBackend>>;
+
+    fn subscribe_changes(&self, cx: &mut Context<AppSettings>);
+
+    fn open_panel(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Box<dyn ProviderPanel>;
+}
+
+pub(crate) trait ProviderPanel {
+    fn has_match(&self, query: &str, cx: &App) -> bool;
+
+    fn render(&self, query: &str, cx: &App) -> AnyElement;
+}
+
 pub struct AppSettings {
+    config: ConfigFile,
     general: Entity<GeneralSettings>,
-    google: Entity<GoogleSettings>,
-    bing: Entity<BingSettings>,
-    ecdict: Entity<EcdictSettings>,
+    providers: Vec<Rc<dyn ProviderSettings>>,
     window: Rc<WindowState>,
 }
 
@@ -72,53 +93,58 @@ impl AppSettings {
     }
 
     fn with_config(config: ConfigFile, cx: &mut Context<Self>) -> Self {
-        let google = cx.new(|cx| GoogleSettings::load(config.clone(), cx));
-        cx.subscribe(&google, |_, _, _: &GoogleSettingsChanged, cx| {
-            cx.emit(ProviderChanged(Provider::Google));
-        })
-        .detach();
-        let bing = cx.new(|_| BingSettings::load(config.clone()));
-        cx.subscribe(&bing, |_, _, event: &ProviderChanged, cx| {
-            cx.emit(ProviderChanged(event.0));
-        })
-        .detach();
-        let ecdict = cx.new(|_| EcdictSettings::load(config.clone()));
-        cx.subscribe(&ecdict, |_, _, event: &ProviderChanged, cx| {
-            cx.emit(ProviderChanged(event.0));
-        })
-        .detach();
+        let providers = vec![
+            google::provider_settings(config.clone(), cx),
+            bing::provider_settings(config.clone(), cx),
+            ecdict::provider_settings(config.clone(), cx),
+        ];
+        Self::with_providers(config, providers, cx)
+    }
+
+    pub(crate) fn with_providers(
+        config: ConfigFile,
+        providers: Vec<Rc<dyn ProviderSettings>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        for provider in &providers {
+            provider.subscribe_changes(cx);
+        }
         Self {
-            bing,
-            ecdict,
-            general: cx.new(|_| GeneralSettings::load(config)),
-            google,
+            general: cx.new(|_| GeneralSettings::load(config.clone())),
+            config,
+            providers,
             window: Rc::default(),
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(backend: Arc<dyn TranslationBackend>, cx: &mut Context<Self>) -> Self {
-        let settings = Self::with_config(ConfigFile::default(), cx);
-        settings
-            .bing
-            .update(cx, |bing, _| bing.use_test_backend(backend));
-        settings
+    pub(crate) fn config(&self) -> ConfigFile {
+        self.config.clone()
     }
 
-    pub fn provider_enabled(&self, provider: Provider, cx: &App) -> bool {
-        match provider {
-            Provider::Google => self.google.read(cx).is_enabled(),
-            Provider::Bing => self.bing.read(cx).is_enabled(),
-            Provider::Ecdict => self.ecdict.read(cx).is_enabled(),
-        }
+    pub fn provider_ids(&self) -> Vec<ProviderId> {
+        self.providers
+            .iter()
+            .map(|entry| entry.provider().id())
+            .collect()
     }
 
-    pub fn backend(&self, provider: Provider, cx: &App) -> Option<Arc<dyn TranslationBackend>> {
-        match provider {
-            Provider::Google => self.google.read(cx).backend(),
-            Provider::Bing => self.bing.read(cx).backend(),
-            Provider::Ecdict => self.ecdict.read(cx).backend(),
-        }
+    pub fn provider(&self, id: ProviderId) -> Option<&dyn TranslationProvider> {
+        self.find_provider(id).map(|entry| entry.provider())
+    }
+
+    pub fn provider_enabled(&self, id: ProviderId, cx: &App) -> bool {
+        self.find_provider(id)
+            .is_some_and(|entry| entry.is_enabled(cx))
+    }
+
+    pub fn backend(&self, id: ProviderId, cx: &App) -> Option<Arc<dyn TranslationBackend>> {
+        self.find_provider(id).and_then(|entry| entry.backend(cx))
+    }
+
+    fn find_provider(&self, id: ProviderId) -> Option<&Rc<dyn ProviderSettings>> {
+        self.providers
+            .iter()
+            .find(|entry| entry.provider().id() == id)
     }
 
     pub fn font_size(&self, cx: &App) -> gpui::Pixels {
@@ -138,7 +164,7 @@ impl AppSettings {
         Self::open_section(settings, Section::General, cx)
     }
 
-    pub fn open_provider(settings: Entity<Self>, provider: Provider, cx: &mut App) -> Task<bool> {
+    pub fn open_provider(settings: Entity<Self>, provider: ProviderId, cx: &mut App) -> Task<bool> {
         Self::open_section(settings, Section::Provider(provider), cx)
     }
 
@@ -202,12 +228,9 @@ impl AppSettings {
             move |window, cx| {
                 let settings = settings.read(cx);
                 let general = settings.general.clone();
-                let credentials = settings.google.clone();
-                let bing = settings.bing.clone();
-                let ecdict = settings.ecdict.clone();
+                let provider_entries = settings.providers.clone();
                 cx.new(|cx| {
                     follow_system_appearance(window, cx);
-                    let google = cx.new(|cx| GooglePanel::new(credentials.clone(), window, cx));
                     let search_input = cx.new(|cx| {
                         InputState::new(window, cx)
                             .placeholder("Search settings...")
@@ -220,10 +243,13 @@ impl AppSettings {
                     })
                     .detach();
                     cx.observe(&general, |_, _, cx| cx.notify()).detach();
-                    cx.observe(&credentials, |_, _, cx| cx.notify()).detach();
-                    cx.observe(&google, |_, _, cx| cx.notify()).detach();
-                    cx.observe(&bing, |_, _, cx| cx.notify()).detach();
-                    cx.observe(&ecdict, |_, _, cx| cx.notify()).detach();
+                    let providers = provider_entries
+                        .into_iter()
+                        .map(|entry| {
+                            let panel = entry.open_panel(window, cx);
+                            (entry, panel)
+                        })
+                        .collect();
                     let focus_handle = cx.focus_handle();
                     focus_handle.focus(window, cx);
                     SettingsWindow {
@@ -231,10 +257,7 @@ impl AppSettings {
                         search_input,
                         focus_handle,
                         general,
-                        google_settings: credentials,
-                        google,
-                        bing,
-                        ecdict,
+                        providers,
                         window_state,
                     }
                 })
@@ -246,34 +269,24 @@ impl AppSettings {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     General,
-    Provider(Provider),
+    Provider(ProviderId),
 }
 
 impl Section {
-    fn id(self) -> usize {
+    fn page_id(self) -> String {
         match self {
-            Self::General => 0,
-            Self::Provider(provider) => 1 + provider.index(),
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Provider(provider) => provider.name(),
+            Self::General => "settings-page-general".to_owned(),
+            Self::Provider(id) => format!("settings-page-{}", id.as_str()),
         }
     }
 }
 
-struct SettingsWindow {
+pub(crate) struct SettingsWindow {
     selected: Section,
     search_input: Entity<InputState>,
     focus_handle: FocusHandle,
     general: Entity<GeneralSettings>,
-    google_settings: Entity<GoogleSettings>,
-    google: Entity<GooglePanel>,
-    bing: Entity<BingSettings>,
-    ecdict: Entity<EcdictSettings>,
+    providers: Vec<(Rc<dyn ProviderSettings>, Box<dyn ProviderPanel>)>,
     window_state: Rc<WindowState>,
 }
 
@@ -289,29 +302,32 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn provider_matches(&self, provider: Provider, query: &str, cx: &App) -> bool {
-        match provider {
-            Provider::Google => GooglePanel::has_match(&self.google, query, cx),
-            Provider::Bing => BingSettings::has_match(query),
-            Provider::Ecdict => EcdictSettings::has_match(query),
-        }
+    fn find_provider(
+        &self,
+        id: ProviderId,
+    ) -> Option<&(Rc<dyn ProviderSettings>, Box<dyn ProviderPanel>)> {
+        self.providers
+            .iter()
+            .find(|(entry, _)| entry.provider().id() == id)
     }
 }
 
 impl Render for SettingsWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let query = self.search_input.read(cx).value();
+        let query = self.search_input.read(cx).value().to_string();
         let general_matches = GeneralSettings::has_match(&query);
-        let matching_providers: Vec<Provider> = Provider::ALL
-            .into_iter()
-            .filter(|&provider| self.provider_matches(provider, &query, cx))
+        let matching_providers: Vec<ProviderId> = self
+            .providers
+            .iter()
+            .filter(|(_, panel)| panel.has_match(&query, cx))
+            .map(|(entry, _)| entry.provider().id())
             .collect();
 
-        let is_visible = |section: Section| match section {
+        let selected_visible = match self.selected {
             Section::General => general_matches,
-            Section::Provider(provider) => matching_providers.contains(&provider),
+            Section::Provider(id) => matching_providers.contains(&id),
         };
-        let effective_selected = if is_visible(self.selected) {
+        let effective_selected = if selected_visible {
             Some(self.selected)
         } else if general_matches {
             Some(Section::General)
@@ -357,50 +373,31 @@ impl Render for SettingsWindow {
                     .icon(IconName::Globe)
                     .default_open(true)
                     .click_to_toggle(true)
-                    .children(matching_providers.iter().copied().map(|provider| {
-                        let enabled = match provider {
-                            Provider::Google => self.google_settings.read(cx).is_enabled(),
-                            Provider::Bing => self.bing.read(cx).is_enabled(),
-                            Provider::Ecdict => self.ecdict.read(cx).is_enabled(),
-                        };
-                        let google_settings = self.google_settings.clone();
-                        let bing = self.bing.clone();
-                        let ecdict = self.ecdict.clone();
-                        SidebarMenuItem::new(provider.name())
-                            .id(("provider", provider.index()))
-                            .active(effective_selected == Some(Section::Provider(provider)))
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.select(Section::Provider(provider), cx);
-                            }))
-                            .suffix(move |_, _| {
-                                let google_settings = google_settings.clone();
-                                let bing = bing.clone();
-                                let ecdict = ecdict.clone();
-                                Switch::new(("provider-enabled", provider.index()))
-                                    .small()
-                                    .checked(enabled)
-                                    .accessibility_label(format!("Enable {}", provider.name()))
-                                    .on_change(move |enabled, _, cx| {
-                                        cx.stop_propagation();
-                                        match provider {
-                                            Provider::Google => {
-                                                google_settings.update(cx, |settings, cx| {
-                                                    settings.set_enabled(*enabled, cx);
-                                                });
-                                            }
-                                            Provider::Bing => {
-                                                bing.update(cx, |settings, cx| {
-                                                    settings.set_enabled(*enabled, cx);
-                                                });
-                                            }
-                                            Provider::Ecdict => {
-                                                ecdict.update(cx, |settings, cx| {
-                                                    settings.set_enabled(*enabled, cx);
-                                                });
-                                            }
-                                        }
-                                    })
-                            })
+                    .children(matching_providers.iter().copied().filter_map(|id| {
+                        let (entry, _) = self.find_provider(id)?;
+                        let provider = entry.provider();
+                        let name = provider.name();
+                        let enabled = entry.is_enabled(cx);
+                        let entry = entry.clone();
+                        Some(
+                            SidebarMenuItem::new(name)
+                                .id(format!("provider-{}", id.as_str()))
+                                .active(effective_selected == Some(Section::Provider(id)))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.select(Section::Provider(id), cx);
+                                }))
+                                .suffix(move |_, _| {
+                                    let entry = entry.clone();
+                                    Switch::new(format!("provider-enabled-{}", id.as_str()))
+                                        .small()
+                                        .checked(enabled)
+                                        .accessibility_label(format!("Enable {name}"))
+                                        .on_change(move |enabled, _, cx| {
+                                            cx.stop_propagation();
+                                            entry.set_enabled(*enabled, cx);
+                                        })
+                                }),
+                        )
                     })),
             );
         }
@@ -413,52 +410,51 @@ impl Render for SettingsWindow {
             .child(sidebar_menu);
 
         let content = match effective_selected {
-            Some(section) => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .px(px(24.))
-                        .py(px(16.))
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .child(match section {
-                            Section::General => heading(section.title()).into_any_element(),
-                            Section::Provider(provider) => {
-                                provider_title(provider, px(24.), heading(section.title()))
-                                    .into_any_element()
-                            }
-                        }),
-                )
-                .child(
-                    div()
-                        .id(("settings-page", section.id()))
-                        .flex_1()
-                        .min_h(px(0.))
-                        .min_w(px(0.))
-                        .p(px(24.))
-                        .child(match section {
-                            Section::General => {
-                                GeneralSettings::render_panel(&self.general, &query, cx)
-                                    .into_any_element()
-                            }
-                            Section::Provider(Provider::Google) => {
-                                GooglePanel::render_panel(&self.google, &query, cx)
-                                    .into_any_element()
-                            }
-                            Section::Provider(Provider::Bing) => {
-                                BingSettings::render_panel(&self.bing, &query, cx)
-                                    .into_any_element()
-                            }
-                            Section::Provider(Provider::Ecdict) => {
-                                EcdictSettings::render_panel(&self.ecdict, &query, cx)
-                                    .into_any_element()
-                            }
-                        })
-                        .overflow_y_scrollbar(),
-                )
-                .into_any_element(),
+            Some(section) => {
+                let header = match section {
+                    Section::General => heading("General").into_any_element(),
+                    Section::Provider(id) => match self.find_provider(id) {
+                        Some((entry, _)) => {
+                            let provider = entry.provider();
+                            provider_title(provider, px(24.), heading(provider.name()))
+                                .into_any_element()
+                        }
+                        None => div().into_any_element(),
+                    },
+                };
+                let body = match section {
+                    Section::General => {
+                        GeneralSettings::render_panel(&self.general, &query, cx).into_any_element()
+                    }
+                    Section::Provider(id) => match self.find_provider(id) {
+                        Some((_, panel)) => panel.render(&query, cx),
+                        None => div().into_any_element(),
+                    },
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .px(px(24.))
+                            .py(px(16.))
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .child(header),
+                    )
+                    .child(
+                        div()
+                            .id(section.page_id())
+                            .flex_1()
+                            .min_h(px(0.))
+                            .min_w(px(0.))
+                            .p(px(24.))
+                            .child(body)
+                            .overflow_y_scrollbar(),
+                    )
+                    .into_any_element()
+            }
             None => div()
                 .id("settings-no-results")
                 .size_full()

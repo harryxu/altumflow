@@ -13,7 +13,24 @@ use std::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use zip::ZipArchive;
 
-use super::{Language, Translation, TranslationBackend, TranslationError};
+use super::{
+    Language, ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
+};
+
+pub(crate) const ECDICT_PROVIDER: EcdictProvider = EcdictProvider;
+pub(crate) const MISSING_DATABASE_ERROR: &str = "Download the ECDICT database in Settings.";
+
+pub(crate) struct EcdictProvider;
+
+impl TranslationProvider for EcdictProvider {
+    fn id(&self) -> ProviderId {
+        ProviderId("ecdict")
+    }
+
+    fn name(&self) -> &'static str {
+        "ECDICT"
+    }
+}
 
 pub(crate) const ECDICT_ARCHIVE_URL: &str =
     "https://github.com/skywind3000/ECDICT/releases/download/1.0.28/ecdict-sqlite-28.zip";
@@ -41,9 +58,7 @@ impl TranslationBackend for EcdictBackend {
         target: Language,
     ) -> Result<Translation, TranslationError> {
         if !self.db_path.is_file() {
-            return Err(TranslationError::Configuration(
-                "Download the ECDICT database in Settings.",
-            ));
+            return Err(TranslationError::Configuration(MISSING_DATABASE_ERROR));
         }
         if target != Language::Chinese
             || matches!(source_language, Some(language) if language != Language::English)

@@ -6,6 +6,8 @@ use std::{
 
 use serde_json::{Map, Value, json};
 
+use crate::translation::{ProviderId, TranslationProvider};
+
 #[derive(Clone, Default)]
 pub(crate) struct ConfigFile(Option<PathBuf>);
 
@@ -18,6 +20,11 @@ impl ConfigFile {
                 .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
                 .map(|path| path.join("altumflow")),
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_directory(directory: PathBuf) -> Self {
+        Self(Some(directory))
     }
 
     pub(super) fn directory(&self) -> Option<&Path> {
@@ -60,6 +67,47 @@ impl ConfigFile {
                 .clone(),
         );
         write_config(directory, &config)
+    }
+}
+
+pub(super) struct ProviderToggle {
+    provider_id: ProviderId,
+    enabled: bool,
+    preferences: ConfigFile,
+    save_failed: bool,
+}
+
+impl ProviderToggle {
+    pub(super) fn load(provider: &dyn TranslationProvider, preferences: ConfigFile) -> Self {
+        let enabled = preferences.load()["translators"][provider.id().as_str()]["enabled"]
+            .as_bool()
+            .unwrap_or(provider.default_enabled());
+        Self {
+            provider_id: provider.id(),
+            enabled,
+            preferences,
+            save_failed: false,
+        }
+    }
+
+    pub(super) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub(super) fn save_failed(&self) -> bool {
+        self.save_failed
+    }
+
+    pub(super) fn set_enabled(&mut self, enabled: bool) {
+        self.save_fields(enabled, json!({ "enabled": enabled }));
+    }
+
+    pub(super) fn save_fields(&mut self, enabled: bool, values: Value) {
+        self.enabled = enabled;
+        self.save_failed = self
+            .preferences
+            .save_section(&["translators", self.provider_id.as_str()], values)
+            .is_err();
     }
 }
 

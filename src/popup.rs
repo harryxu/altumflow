@@ -1,4 +1,9 @@
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    time::Instant,
+};
 
 #[cfg(test)]
 mod tests;
@@ -28,7 +33,7 @@ use gpui::{
 use crate::{
     desktop::{self, APP_ID, MAX_SOURCE_BYTES},
     settings::{AppSettings, ProviderChanged, preferences::ConfigFile},
-    translation::{Language, Provider, TranslationError},
+    translation::{Language, ProviderId, TranslationError},
     ui::{SelectOption, follow_system_appearance, provider_title},
 };
 
@@ -39,23 +44,21 @@ actions!(
 
 pub type PopupSize = Rc<Cell<Size<Pixels>>>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PopupPreferences {
     source: Option<Language>,
     target: Language,
-    expanded: [bool; Provider::ALL.len()],
+    expanded: HashMap<ProviderId, bool>,
     pub pinned: bool,
 }
 
 impl PopupPreferences {
-    pub fn load() -> Self {
-        let saved = ConfigFile::new().load();
-        let mut expanded = [true; Provider::ALL.len()];
-        for provider in Provider::ALL {
-            if let Some(value) =
-                saved["translators"][Self::provider_key(provider)]["expanded"].as_bool()
-            {
-                expanded[provider.index()] = value;
+    pub(crate) fn load(config: &ConfigFile, providers: &[ProviderId]) -> Self {
+        let saved = config.load();
+        let mut expanded = HashMap::new();
+        for &provider in providers {
+            if let Some(value) = saved["translators"][provider.as_str()]["expanded"].as_bool() {
+                expanded.insert(provider, value);
             }
         }
         Self {
@@ -66,19 +69,19 @@ impl PopupPreferences {
         }
     }
 
-    fn save_expanded(provider: Provider, expanded: bool) -> std::io::Result<()> {
-        ConfigFile::new().save_section(
-            &["translators", Self::provider_key(provider)],
-            serde_json::json!({ "expanded": expanded }),
-        )
+    pub fn is_expanded(&self, provider: ProviderId) -> bool {
+        self.expanded.get(&provider).copied().unwrap_or(true)
     }
 
-    fn provider_key(provider: Provider) -> &'static str {
-        match provider {
-            Provider::Google => "google",
-            Provider::Bing => "bing",
-            Provider::Ecdict => "ecdict",
-        }
+    fn save_expanded(
+        config: &ConfigFile,
+        provider: ProviderId,
+        expanded: bool,
+    ) -> std::io::Result<()> {
+        config.save_section(
+            &["translators", provider.as_str()],
+            serde_json::json!({ "expanded": expanded }),
+        )
     }
 }
 
@@ -97,9 +100,9 @@ pub struct Popup {
     source: Entity<TextareaState>,
     source_dirty: bool,
     source_revision: usize,
-    preferences: Rc<Cell<PopupPreferences>>,
+    preferences: Rc<RefCell<PopupPreferences>>,
     settings: Entity<AppSettings>,
-    results: [ProviderResult; Provider::ALL.len()],
+    results: HashMap<ProviderId, ProviderResult>,
     source_language: Entity<LanguageSelect>,
     target_language: Entity<LanguageSelect>,
     capture_error: Option<SharedString>,
@@ -121,7 +124,7 @@ impl Popup {
     pub fn open(
         source: Result<Option<String>, SharedString>,
         dimensions: PopupSize,
-        preferences: Rc<Cell<PopupPreferences>>,
+        preferences: Rc<RefCell<PopupPreferences>>,
         settings: Entity<AppSettings>,
         started: Instant,
         auto_dismiss: bool,
@@ -153,10 +156,13 @@ impl Popup {
                         input.set_submit_on_enter(true, cx);
                         input
                     });
-                    let source_language =
-                        Self::language_select(true, preferences.get().source, window, cx);
+                    let (initial_source, initial_target, initial_pinned) = {
+                        let prefs = preferences.borrow();
+                        (prefs.source, prefs.target, prefs.pinned)
+                    };
+                    let source_language = Self::language_select(true, initial_source, window, cx);
                     let target_language =
-                        Self::language_select(false, Some(preferences.get().target), window, cx);
+                        Self::language_select(false, Some(initial_target), window, cx);
                     cx.subscribe_in(&input, window, |popup: &mut Self, _, event, window, cx| {
                         match event {
                             InputEvent::Change => popup.source_changed(window, cx),
@@ -172,8 +178,8 @@ impl Popup {
                         window,
                         |popup: &mut Self, _, event: &ProviderChanged, window, cx| {
                             let provider = event.0;
-                            popup.results[provider.index()] = ProviderResult::Empty;
-                            if popup.preferences.get().expanded[provider.index()] {
+                            popup.results.remove(&provider);
+                            if popup.preferences.borrow().is_expanded(provider) {
                                 popup.translate(provider, window, cx);
                             }
                             cx.notify();
@@ -192,14 +198,14 @@ impl Popup {
                     .detach();
                     if !desktop::is_hyprland() {
                         let mut has_focused = window.is_window_active();
-                        let mut restore_pin = preferences.get().pinned;
+                        let mut restore_pin = initial_pinned;
                         cx.observe_window_activation(
                             window,
                             move |popup: &mut Self, window, cx| {
                                 if window.is_window_active() {
                                     has_focused = true;
                                     if std::mem::take(&mut restore_pin)
-                                        && popup.preferences.get().pinned
+                                        && popup.preferences.borrow().pinned
                                     {
                                         popup.apply_pin(true, cx);
                                     }
@@ -235,7 +241,7 @@ impl Popup {
     }
 
     fn should_auto_dismiss(&self) -> bool {
-        self.auto_dismiss && !self.preferences.get().pinned
+        self.auto_dismiss && !self.preferences.borrow().pinned
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -244,7 +250,7 @@ impl Popup {
 
     fn open_provider_settings(
         &mut self,
-        provider: Provider,
+        provider: ProviderId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -280,11 +286,9 @@ impl Popup {
 
     fn set_pinned(&mut self, pinned: bool, cx: &mut Context<Self>) {
         self.apply_pin(pinned, cx);
-        let mut preferences = self.preferences.get();
-        preferences.pinned = pinned;
-        self.preferences.set(preferences);
-        if let Err(error) =
-            ConfigFile::new().save_section(&["popup"], serde_json::json!({ "pinned": pinned }))
+        self.preferences.borrow_mut().pinned = pinned;
+        let config = self.settings.read(cx).config();
+        if let Err(error) = config.save_section(&["popup"], serde_json::json!({ "pinned": pinned }))
         {
             eprintln!("Could not save popup pin: {error}");
             self.pin_warning = Some("Could not save the pin setting for next time.");
@@ -355,21 +359,21 @@ impl Popup {
     }
 
     fn clear_results(&mut self) {
-        // Replacing a pending task cancels it before a result can reach the popup.
-        self.results = Default::default();
+        // Dropping pending tasks cancels them before a result can reach the popup.
+        self.results.clear();
     }
 
     fn translate_expanded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let preferences = self.preferences.get();
-        for provider in Provider::ALL {
-            if preferences.expanded[provider.index()] {
+        let providers = self.settings.read(cx).provider_ids();
+        for provider in providers {
+            if self.preferences.borrow().is_expanded(provider) {
                 self.translate(provider, window, cx);
             }
         }
         cx.notify();
     }
 
-    fn translate(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
+    fn translate(&mut self, provider: ProviderId, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.source.read(cx);
         let text = input.value();
         if self.source_dirty || text.trim().is_empty() || input.is_composing() {
@@ -379,15 +383,18 @@ impl Popup {
         let Some(backend) = self.settings.read(cx).backend(provider, cx) else {
             return;
         };
-        let preferences = self.preferences.get();
-        let request = cx.background_spawn(async move {
-            backend.translate(text.trim(), preferences.source, preferences.target)
-        });
-        self.results[provider.index()] =
+        let (source, target) = {
+            let prefs = self.preferences.borrow();
+            (prefs.source, prefs.target)
+        };
+        let request =
+            cx.background_spawn(async move { backend.translate(text.trim(), source, target) });
+        self.results.insert(
+            provider,
             ProviderResult::Loading(cx.spawn_in(window, async move |popup, cx| {
                 let result = request.await;
                 let _ = popup.update_in(cx, |popup, window, cx| {
-                    popup.results[provider.index()] = match result {
+                    let entry = match result {
                         Ok(translated) => ProviderResult::Ready(cx.new(|cx| {
                             TextareaState::new(window, cx)
                                 .auto_grow(1, usize::MAX)
@@ -395,32 +402,35 @@ impl Popup {
                         })),
                         Err(error) => ProviderResult::Failed(error),
                     };
+                    popup.results.insert(provider, entry);
                     cx.notify();
                 });
-            }));
+            })),
+        );
     }
 
     fn set_provider_expanded(
         &mut self,
-        provider: Provider,
+        provider: ProviderId,
         expanded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut preferences = self.preferences.get();
-        let index = provider.index();
-        if preferences.expanded[index] == expanded {
-            return;
+        {
+            let mut prefs = self.preferences.borrow_mut();
+            if prefs.is_expanded(provider) == expanded {
+                return;
+            }
+            prefs.expanded.insert(provider, expanded);
         }
-        preferences.expanded[index] = expanded;
-        self.preferences.set(preferences);
-        if let Err(error) = PopupPreferences::save_expanded(provider, expanded) {
+        let config = self.settings.read(cx).config();
+        if let Err(error) = PopupPreferences::save_expanded(&config, provider, expanded) {
             eprintln!("Could not save the translation provider panel state: {error}");
         }
-        if preferences.expanded[index]
+        if expanded
             && matches!(
-                self.results[index],
-                ProviderResult::Empty | ProviderResult::Failed(_)
+                self.results.get(&provider),
+                None | Some(ProviderResult::Empty | ProviderResult::Failed(_))
             )
         {
             self.translate(provider, window, cx);
@@ -450,18 +460,17 @@ impl Popup {
             cx.new(|cx| SelectState::new(options, selected.map(IndexPath::new), window, cx));
         cx.subscribe_in(&select, window, move |popup, _, event, window, cx| {
             if let SelectEvent::Confirm(Some(language)) = event {
-                let mut preferences = popup.preferences.get();
-                let previous = preferences;
-                if source {
-                    preferences.source = *language;
-                } else if let Some(language) = language {
-                    preferences.target = *language;
-                }
-                popup.preferences.set(preferences);
-                if !popup.source_dirty
-                    && (previous.source != preferences.source
-                        || previous.target != preferences.target)
-                {
+                let changed = {
+                    let mut prefs = popup.preferences.borrow_mut();
+                    let previous = (prefs.source, prefs.target);
+                    if source {
+                        prefs.source = *language;
+                    } else if let Some(language) = language {
+                        prefs.target = *language;
+                    }
+                    previous != (prefs.source, prefs.target)
+                };
+                if !popup.source_dirty && changed {
                     popup.clear_results();
                     popup.translate_expanded(window, cx);
                 }
@@ -472,19 +481,21 @@ impl Popup {
     }
 
     fn swap_languages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut preferences = self.preferences.get();
-        let Some(source) = preferences.source else {
-            return;
+        let (new_source, new_target) = {
+            let mut prefs = self.preferences.borrow_mut();
+            let Some(source) = prefs.source else {
+                return;
+            };
+            prefs.source = Some(prefs.target);
+            prefs.target = source;
+            (prefs.source, prefs.target)
         };
-        preferences.source = Some(preferences.target);
-        preferences.target = source;
-        self.preferences.set(preferences);
 
         self.source_language.update(cx, |select, cx| {
-            select.set_selected_value(&preferences.source, window, cx);
+            select.set_selected_value(&new_source, window, cx);
         });
         self.target_language.update(cx, |select, cx| {
-            select.set_selected_value(&Some(preferences.target), window, cx);
+            select.set_selected_value(&Some(new_target), window, cx);
         });
 
         self.clear_results();
@@ -492,11 +503,15 @@ impl Popup {
         cx.notify();
     }
 
-    fn provider_card(&self, provider: Provider, cx: &Context<Self>) -> impl IntoElement {
-        let index = provider.index();
-        let expanded = self.preferences.get().expanded[index];
-        let text_size = self.settings.read(cx).font_size(cx);
-        let content = match &self.results[index] {
+    fn provider_card(&self, id: ProviderId, cx: &Context<Self>) -> impl IntoElement {
+        let expanded = self.preferences.borrow().is_expanded(id);
+        let settings = self.settings.read(cx);
+        let text_size = settings.font_size(cx);
+        let title = match settings.provider(id) {
+            Some(provider) => provider_title(provider, px(16.), provider.name()).into_any_element(),
+            None => div().into_any_element(),
+        };
+        let content = match self.results.get(&id).unwrap_or(&ProviderResult::Empty) {
             ProviderResult::Ready(text) => div()
                 .text_size(text_size)
                 .line_height(text_size * 1.35)
@@ -524,12 +539,12 @@ impl Popup {
                 if error.is_configuration() {
                     content = content.child(
                         div().flex().justify_end().child(
-                            Button::new(("provider-config-settings", index))
+                            Button::new(format!("provider-config-settings-{}", id.as_str()))
                                 .small()
                                 .outline()
                                 .label("Settings")
                                 .on_click(cx.listener(move |popup, _, window, cx| {
-                                    popup.open_provider_settings(provider, window, cx);
+                                    popup.open_provider_settings(id, window, cx);
                                 })),
                         ),
                     );
@@ -551,16 +566,12 @@ impl Popup {
             ProviderResult::Empty => div().into_any_element(),
         };
 
-        Accordion::new(("provider", index))
+        Accordion::new(format!("provider-{}", id.as_str()))
             .bordered(true)
             .bg(cx.theme().muted)
-            .item(|item| {
-                item.title(provider_title(provider, px(16.), provider.name()))
-                    .open(expanded)
-                    .child(content)
-            })
+            .item(|item| item.title(title).open(expanded).child(content))
             .on_toggle_click(cx.listener(move |popup, open: &[usize], window, cx| {
-                popup.set_provider_expanded(provider, !open.is_empty(), window, cx);
+                popup.set_provider_expanded(id, !open.is_empty(), window, cx);
             }))
     }
 }
@@ -639,7 +650,7 @@ impl Popup {
                     .value(source_text)
                     .into_any_element()
             });
-        let has_source_language = self.preferences.get().source.is_some();
+        let has_source_language = self.preferences.borrow().source.is_some();
         let languages = div()
             .flex()
             .items_center()
@@ -674,8 +685,10 @@ impl Popup {
                     .min_w(px(0.)),
             );
         let settings = self.settings.read(cx);
-        let mut providers = Provider::ALL
-            .into_iter()
+        let all_providers = settings.provider_ids();
+        let mut providers = all_providers
+            .iter()
+            .copied()
             .filter(|&provider| settings.backend(provider, cx).is_some())
             .peekable();
         let no_available_providers = providers.peek().is_none();
@@ -695,8 +708,9 @@ impl Popup {
                     .child(languages)
                     .children(providers.map(|provider| self.provider_card(provider, cx)))
                     .when(no_available_providers, |content| {
-                        let any_enabled = Provider::ALL
-                            .into_iter()
+                        let any_enabled = all_providers
+                            .iter()
+                            .copied()
                             .any(|provider| settings.provider_enabled(provider, cx));
                         content.child(
                             div()
@@ -726,7 +740,7 @@ impl Popup {
                     }),
             )
             .overflow_y_scrollbar();
-        let pinned = self.preferences.get().pinned;
+        let pinned = self.preferences.borrow().pinned;
         let pin_icon = if pinned {
             Icon::new(AssetIconName::Pin)
         } else {
@@ -793,14 +807,18 @@ impl Popup {
             .key_context("TranslationPopup")
             .on_action(|_: &ClosePopup, window, _| window.remove_window())
             .on_action(cx.listener(|popup, _: &CopyTranslation, _, cx| {
-                let expanded = popup.preferences.get().expanded;
-                if let Some(text) = Provider::ALL.into_iter().find_map(|provider| {
-                    let index = provider.index();
-                    match &popup.results[index] {
-                        ProviderResult::Ready(text) if expanded[index] => Some(text),
-                        _ => None,
-                    }
-                }) {
+                let prefs = popup.preferences.borrow();
+                let providers = popup.settings.read(cx).provider_ids();
+                if let Some(text) =
+                    providers
+                        .into_iter()
+                        .find_map(|provider| match popup.results.get(&provider) {
+                            Some(ProviderResult::Ready(text)) if prefs.is_expanded(provider) => {
+                                Some(text)
+                            }
+                            _ => None,
+                        })
+                {
                     let value = text.read(cx).value();
                     if !value.is_empty() {
                         cx.write_to_clipboard(ClipboardItem::new_string(value.to_string()));

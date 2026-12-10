@@ -35,39 +35,28 @@ impl Language {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Provider {
-    Google,
-    Bing,
-    Ecdict,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ProviderId(pub &'static str);
+
+impl ProviderId {
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
 }
 
-impl Provider {
-    pub const ALL: [Self; 3] = [Self::Google, Self::Bing, Self::Ecdict];
+/// Metadata and identity for a translation provider.
+pub trait TranslationProvider: Send + Sync {
+    fn id(&self) -> ProviderId;
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Google => "Google Translate",
-            Self::Bing => "Bing Translator",
-            Self::Ecdict => "ECDICT",
-        }
-    }
+    fn name(&self) -> &'static str;
 
     /// SVG data for the provider's brand icon, or `None` when the provider has no icon.
-    pub fn icon(self) -> Option<&'static [u8]> {
-        match self {
-            Self::Google => Some(include_bytes!("../assets/providers/google.svg")),
-            Self::Bing => Some(include_bytes!("../assets/providers/bing.svg")),
-            Self::Ecdict => None,
-        }
+    fn icon(&self) -> Option<&'static [u8]> {
+        None
     }
 
-    pub fn index(self) -> usize {
-        match self {
-            Self::Google => 0,
-            Self::Bing => 1,
-            Self::Ecdict => 2,
-        }
+    fn default_enabled(&self) -> bool {
+        false
     }
 }
 
@@ -114,18 +103,4 @@ pub trait TranslationBackend: Send + Sync {
         source_language: Option<Language>,
         target: Language,
     ) -> Result<Translation, TranslationError>;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Provider;
-
-    #[test]
-    fn provider_icons_are_svg_or_absent() {
-        for provider in [Provider::Google, Provider::Bing] {
-            let icon = provider.icon().expect("provider has an icon");
-            assert!(std::str::from_utf8(icon).unwrap().starts_with("<svg"));
-        }
-        assert!(Provider::Ecdict.icon().is_none());
-    }
 }

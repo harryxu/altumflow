@@ -1,4 +1,7 @@
-use std::sync::{Arc, LazyLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 use gpui::{
     Context, FontWeight, Image, ImageFormat, MouseButton, Pixels, SharedString, Window,
@@ -8,29 +11,30 @@ use gpui::{
     px,
 };
 
-use crate::translation::Provider;
+use crate::translation::{ProviderId, TranslationProvider};
 
 /// Renders the provider's icon in full color, or `None` when the provider has no icon.
-pub fn provider_icon(provider: Provider, size: Pixels) -> Option<impl IntoElement> {
-    // Built once so image caching sees a stable source across renders.
-    static ICONS: LazyLock<Vec<Option<Arc<Image>>>> = LazyLock::new(|| {
-        Provider::ALL
-            .iter()
-            .map(|provider| {
-                provider
-                    .icon()
-                    .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec())))
-            })
-            .collect()
-    });
+pub fn provider_icon(provider: &dyn TranslationProvider, size: Pixels) -> Option<impl IntoElement> {
+    // Built once per provider id so image caching sees a stable source across renders.
+    static ICONS: LazyLock<Mutex<HashMap<ProviderId, Option<Arc<Image>>>>> =
+        LazyLock::new(Mutex::default);
 
-    let image = ICONS[provider.index()].clone()?;
+    let image = ICONS
+        .lock()
+        .unwrap()
+        .entry(provider.id())
+        .or_insert_with(|| {
+            provider
+                .icon()
+                .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec())))
+        })
+        .clone()?;
     Some(img(image).size(size).flex_shrink_0())
 }
 
 /// The provider's name, preceded by its icon when it has one.
 pub fn provider_title(
-    provider: Provider,
+    provider: &dyn TranslationProvider,
     icon_size: Pixels,
     name: impl IntoElement,
 ) -> impl IntoElement {

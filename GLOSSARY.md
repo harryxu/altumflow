@@ -19,5 +19,8 @@ The result of translating the **source text** into the **target language**.
 **Translation popup**  
 The floating window opened by the global shortcut. It shows the **source text** above the **translated text**.
 
+**Translation provider**  
+A named translation service or local dictionary shown in Altumflow with its own identity, icon, enablement state, and settings.
+
 **Translation backend**  
 A service or data source that provides a translation for the **source text**.

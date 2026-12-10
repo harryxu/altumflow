@@ -136,3 +136,11 @@ fn free_mode_sends_an_encoded_request_without_a_key_and_combines_segments() {
     response.join().unwrap();
     assert_eq!(translated.unwrap().text, "你好。世界？");
 }
+
+#[test]
+fn google_provider_exposes_svg_icon() {
+    let icon = GOOGLE_PROVIDER.icon().expect("Google has an icon");
+    assert!(std::str::from_utf8(icon).unwrap().starts_with("<svg"));
+    assert_eq!(GOOGLE_PROVIDER.id(), ProviderId("google"));
+    assert!(GOOGLE_PROVIDER.default_enabled());
+}

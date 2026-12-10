@@ -6,7 +6,12 @@ mod settings;
 mod translation;
 mod ui;
 
-use std::{cell::Cell, env, rc::Rc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    env,
+    rc::Rc,
+    time::Instant,
+};
 
 use anyhow::{Context as _, Result, bail};
 use desktop::{Command, Instance, Selection};
@@ -82,7 +87,12 @@ fn main() -> Result<()> {
             cx.spawn(async move |cx| {
                 let _instance = instance;
                 let dimensions = Rc::new(Cell::new(size(px(520.), px(508.))));
-                let preferences = Rc::new(Cell::new(PopupPreferences::load()));
+                let (config, provider_ids) = cx.update(|cx| {
+                    let settings = settings.read(cx);
+                    (settings.config(), settings.provider_ids())
+                });
+                let preferences =
+                    Rc::new(RefCell::new(PopupPreferences::load(&config, &provider_ids)));
                 let mut popup: Option<(AnyWindowHandle, WeakEntity<Popup>)> = None;
                 let mut selection = Selection::default();
                 while let Ok(command) = receiver.recv().await {
@@ -124,7 +134,7 @@ fn main() -> Result<()> {
                                 .background_executor()
                                 .spawn(async { desktop::focus_popup() })
                                 .await;
-                        if (focused || preferences.get().pinned)
+                        if (focused || preferences.borrow().pinned)
                             && handle
                                 .update(cx, |_, window, cx| {
                                     view.update(cx, |popup, cx| {
@@ -139,7 +149,7 @@ fn main() -> Result<()> {
                         // Reopen on the active desktop when focusing it did not work.
                         let _ = handle.update(cx, |_, window, _| window.remove_window());
                     }
-                    let pinned = preferences.get().pinned;
+                    let pinned = preferences.borrow().pinned;
                     if let Err(error) = cx
                         .background_executor()
                         .spawn(async move { desktop::prepare_popup(auto_dismiss, pinned) })

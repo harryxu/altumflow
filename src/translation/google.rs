@@ -1,7 +1,29 @@
 use super::{
-    Language, Translation, TranslationBackend, TranslationError,
+    Language, ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
     http::{self, RequestError},
 };
+
+pub(crate) const GOOGLE_PROVIDER: GoogleProvider = GoogleProvider;
+
+pub(crate) struct GoogleProvider;
+
+impl TranslationProvider for GoogleProvider {
+    fn id(&self) -> ProviderId {
+        ProviderId("google")
+    }
+
+    fn name(&self) -> &'static str {
+        "Google Translate"
+    }
+
+    fn icon(&self) -> Option<&'static [u8]> {
+        Some(include_bytes!("../../assets/providers/google.svg"))
+    }
+
+    fn default_enabled(&self) -> bool {
+        true
+    }
+}
 
 const CLOUD_ENDPOINT: &str = "https://translation.googleapis.com/language/translate/v2";
 const FREE_ENDPOINT: &str = "https://translate.googleapis.com/translate_a/single";

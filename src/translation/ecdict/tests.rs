@@ -160,3 +160,10 @@ fn extraction_fails_cleanly_when_stardict_db_is_missing() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn ecdict_provider_has_no_icon() {
+    assert!(ECDICT_PROVIDER.icon().is_none());
+    assert_eq!(ECDICT_PROVIDER.id(), ProviderId("ecdict"));
+    assert!(!ECDICT_PROVIDER.default_enabled());
+}

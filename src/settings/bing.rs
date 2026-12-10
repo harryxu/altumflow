@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Context, Entity, EventEmitter,
+    AnyElement, App, Context, Entity, EventEmitter, Window,
     component::{
         ActiveTheme,
         alert::Alert,
@@ -12,9 +12,15 @@ use gpui::{
     px,
 };
 
-use crate::translation::{Provider, TranslationBackend, bing::BingBackend};
+use crate::translation::{
+    TranslationBackend, TranslationProvider,
+    bing::{BING_PROVIDER, BingBackend},
+};
 
-use super::{ProviderChanged, matches_query, preferences::ConfigFile};
+use super::{
+    AppSettings, ProviderChanged, ProviderPanel, ProviderSettings, SettingsWindow, matches_query,
+    preferences::{ConfigFile, ProviderToggle},
+};
 
 const BING_KEYWORDS: &[&str] = &[
     "Bing Translator",
@@ -24,68 +30,102 @@ const BING_KEYWORDS: &[&str] = &[
     "bing",
 ];
 
-pub(super) struct BingSettings {
-    enabled: bool,
-    backend: Arc<dyn TranslationBackend>,
+pub(super) fn provider_settings(
     preferences: ConfigFile,
-    save_failed: bool,
+    cx: &mut Context<AppSettings>,
+) -> Rc<dyn ProviderSettings> {
+    let entity = cx.new(|_| BingSettings::load(preferences));
+    Rc::new(BingProviderSettings(entity))
+}
+
+struct BingProviderSettings(Entity<BingSettings>);
+
+impl ProviderSettings for BingProviderSettings {
+    fn provider(&self) -> &dyn TranslationProvider {
+        &BING_PROVIDER
+    }
+
+    fn is_enabled(&self, cx: &App) -> bool {
+        self.0.read(cx).is_enabled()
+    }
+
+    fn set_enabled(&self, enabled: bool, cx: &mut App) {
+        self.0
+            .update(cx, |settings, cx| settings.set_enabled(enabled, cx));
+    }
+
+    fn backend(&self, cx: &App) -> Option<Arc<dyn TranslationBackend>> {
+        self.0.read(cx).backend()
+    }
+
+    fn subscribe_changes(&self, cx: &mut Context<AppSettings>) {
+        cx.subscribe(&self.0, |_, _, event: &ProviderChanged, cx| {
+            cx.emit(*event);
+        })
+        .detach();
+    }
+
+    fn open_panel(
+        &self,
+        _: &mut Window,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Box<dyn ProviderPanel> {
+        cx.observe(&self.0, |_, _, cx| cx.notify()).detach();
+        Box::new(BingPanel(self.0.clone()))
+    }
+}
+
+struct BingPanel(Entity<BingSettings>);
+
+impl ProviderPanel for BingPanel {
+    fn has_match(&self, query: &str, _: &App) -> bool {
+        BingSettings::has_match(query)
+    }
+
+    fn render(&self, query: &str, cx: &App) -> AnyElement {
+        BingSettings::render_panel(&self.0, query, cx).into_any_element()
+    }
+}
+
+struct BingSettings {
+    toggle: ProviderToggle,
+    backend: Arc<dyn TranslationBackend>,
 }
 
 impl EventEmitter<ProviderChanged> for BingSettings {}
 
 impl BingSettings {
-    pub(super) fn load(preferences: ConfigFile) -> Self {
-        let enabled = preferences.load()["translators"]["bing"]["enabled"]
-            .as_bool()
-            .unwrap_or(false);
+    fn load(preferences: ConfigFile) -> Self {
         Self {
-            enabled,
+            toggle: ProviderToggle::load(&BING_PROVIDER, preferences),
             backend: Arc::new(BingBackend::new()),
-            preferences,
-            save_failed: false,
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn use_test_backend(&mut self, backend: Arc<dyn TranslationBackend>) {
-        self.enabled = true;
-        self.backend = backend;
+    fn is_enabled(&self) -> bool {
+        self.toggle.is_enabled()
     }
 
-    pub(super) fn is_enabled(&self) -> bool {
-        self.enabled
+    fn backend(&self) -> Option<Arc<dyn TranslationBackend>> {
+        self.toggle.is_enabled().then(|| self.backend.clone())
     }
 
-    pub(super) fn backend(&self) -> Option<Arc<dyn TranslationBackend>> {
-        self.enabled.then(|| self.backend.clone())
-    }
-
-    pub(super) fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.enabled = enabled;
-        self.save_failed = self
-            .preferences
-            .save_section(
-                &["translators", "bing"],
-                serde_json::json!({"enabled": self.enabled}),
-            )
-            .is_err();
-        cx.emit(ProviderChanged(Provider::Bing));
+    fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.toggle.set_enabled(enabled);
+        cx.emit(ProviderChanged(BING_PROVIDER.id()));
         cx.notify();
     }
-    pub(super) fn has_match(query: &str) -> bool {
+
+    fn has_match(query: &str) -> bool {
         matches_query(query, BING_KEYWORDS)
     }
 
-    pub(super) fn render_panel(
-        entity: &Entity<Self>,
-        query: &str,
-        cx: &App,
-    ) -> impl IntoElement + use<> {
+    fn render_panel(entity: &Entity<Self>, query: &str, cx: &App) -> impl IntoElement {
+        let show_connection = matches_query(query, BING_KEYWORDS);
+        let save_failed = entity.read(cx).toggle.save_failed();
         let muted = cx.theme().muted_foreground;
-        let save_failed = entity.read(cx).save_failed;
-        let show_connection = Self::has_match(query);
+
         div()
-            .id("bing-settings")
             .flex()
             .flex_col()
             .gap(px(20.))

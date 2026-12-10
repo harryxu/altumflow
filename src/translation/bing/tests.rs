@@ -107,3 +107,11 @@ fn bing_reports_a_rate_limit_from_a_successful_http_response() {
     );
     worker.join().unwrap();
 }
+
+#[test]
+fn bing_provider_exposes_svg_icon() {
+    let icon = BING_PROVIDER.icon().expect("Bing has an icon");
+    assert!(std::str::from_utf8(icon).unwrap().starts_with("<svg"));
+    assert_eq!(BING_PROVIDER.id(), ProviderId("bing"));
+    assert!(!BING_PROVIDER.default_enabled());
+}

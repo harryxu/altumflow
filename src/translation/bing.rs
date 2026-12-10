@@ -2,9 +2,27 @@ use serde_json::Value;
 use url::Url;
 
 use super::{
-    Language, Translation, TranslationBackend, TranslationError,
+    Language, ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
     http::{self, RequestError},
 };
+
+pub(crate) const BING_PROVIDER: BingProvider = BingProvider;
+
+pub(crate) struct BingProvider;
+
+impl TranslationProvider for BingProvider {
+    fn id(&self) -> ProviderId {
+        ProviderId("bing")
+    }
+
+    fn name(&self) -> &'static str {
+        "Bing Translator"
+    }
+
+    fn icon(&self) -> Option<&'static [u8]> {
+        Some(include_bytes!("../../assets/providers/bing.svg"))
+    }
+}
 
 const WEBSITE: &str = "https://www.bing.com/translator";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36 Edg/153.0.0.0";

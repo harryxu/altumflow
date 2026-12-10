@@ -1,14 +1,22 @@
 use gpui::{AnyWindowHandle, Entity, Focusable, TestAppContext, test::TestWindowExt};
 
 use super::*;
+use crate::translation::ProviderId;
 
 async fn open_settings(
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<SettingsWindow>, Entity<AppSettings>) {
+    open_settings_with(|cx| AppSettings::with_config(ConfigFile::default(), cx), cx).await
+}
+
+async fn open_settings_with(
+    build: impl FnOnce(&mut Context<AppSettings>) -> AppSettings,
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<SettingsWindow>, Entity<AppSettings>) {
     let (settings, open) = cx.update(|cx| {
         gpui::init(cx);
         bind_keys(cx);
-        let settings = cx.new(|cx| AppSettings::with_config(ConfigFile::default(), cx));
+        let settings = cx.new(build);
         let state = settings.read(cx).window.clone();
         let open = AppSettings::open_window(settings.clone(), state, Section::General, cx);
         (settings, open)
@@ -45,32 +53,16 @@ async fn search_filters_sidebar_and_auto_selects_matching_provider(cx: &mut Test
         window.render_frame(cx);
         assert!(window.try_find(("font-size", 20usize)).is_some());
         assert!(window.try_find("open-config-directory").is_some());
-        assert!(
-            window
-                .try_find(("provider-enabled", Provider::Google.index()))
-                .is_some()
-        );
-        assert!(
-            window
-                .try_find(("provider-enabled", Provider::Bing.index()))
-                .is_some()
-        );
+        assert!(window.try_find("provider-enabled-google").is_some());
+        assert!(window.try_find("provider-enabled-bing").is_some());
     })
     .unwrap();
 
     type_search(handle, &view, "bing", cx);
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find(("font-size", 20usize)).is_none());
-        assert!(
-            window
-                .try_find(("provider-enabled", Provider::Google.index()))
-                .is_none()
-        );
-        assert!(
-            window
-                .try_find(("provider-enabled", Provider::Bing.index()))
-                .is_some()
-        );
+        assert!(window.try_find("provider-enabled-google").is_none());
+        assert!(window.try_find("provider-enabled-bing").is_some());
     })
     .unwrap();
 
@@ -78,16 +70,8 @@ async fn search_filters_sidebar_and_auto_selects_matching_provider(cx: &mut Test
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find(("font-size", 20usize)).is_some());
         assert!(window.try_find("open-config-directory").is_some());
-        assert!(
-            window
-                .try_find(("provider-enabled", Provider::Google.index()))
-                .is_some()
-        );
-        assert!(
-            window
-                .try_find(("provider-enabled", Provider::Bing.index()))
-                .is_some()
-        );
+        assert!(window.try_find("provider-enabled-google").is_some());
+        assert!(window.try_find("provider-enabled-bing").is_some());
     })
     .unwrap();
 }
@@ -134,16 +118,8 @@ async fn search_no_results_and_escape_clears_before_closing(cx: &mut TestAppCont
     type_search(handle, &view, "zzzz-no-such-setting", cx);
     cx.update_window(handle, |_, window, cx| {
         assert!(window.try_find(("font-size", 20usize)).is_none());
-        assert!(
-            window
-                .try_find(("provider-enabled", Provider::Google.index()))
-                .is_none()
-        );
-        assert!(
-            window
-                .try_find(("provider-enabled", Provider::Bing.index()))
-                .is_none()
-        );
+        assert!(window.try_find("provider-enabled-google").is_none());
+        assert!(window.try_find("provider-enabled-bing").is_none());
         window.press("escape", cx);
         window.render_frame(cx);
     })
@@ -152,11 +128,7 @@ async fn search_no_results_and_escape_clears_before_closing(cx: &mut TestAppCont
 
     cx.update_window(handle, |_, window, cx| {
         assert!(window.try_find(("font-size", 20usize)).is_some());
-        assert!(
-            window
-                .try_find(("provider-enabled", Provider::Bing.index()))
-                .is_some()
-        );
+        assert!(window.try_find("provider-enabled-bing").is_some());
         window.press("escape", cx);
     })
     .unwrap();
@@ -168,16 +140,17 @@ async fn search_no_results_and_escape_clears_before_closing(cx: &mut TestAppCont
 #[gpui::test]
 async fn sidebar_provider_switch_remains_interactive(cx: &mut TestAppContext) {
     let (handle, _, settings) = open_settings(cx).await;
-    let initial = cx.update(|cx| settings.read(cx).provider_enabled(Provider::Bing, cx));
+    let bing = ProviderId("bing");
+    let initial = cx.update(|cx| settings.read(cx).provider_enabled(bing, cx));
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click(("provider-enabled", Provider::Bing.index()), cx);
+        window.click("provider-enabled-bing", cx);
     })
     .unwrap();
     cx.run_until_parked();
 
-    let toggled = cx.update(|cx| settings.read(cx).provider_enabled(Provider::Bing, cx));
+    let toggled = cx.update(|cx| settings.read(cx).provider_enabled(bing, cx));
     assert_eq!(toggled, !initial);
 }
 
@@ -191,22 +164,24 @@ async fn ecdict_panel_shows_language_note_and_database_states(cx: &mut TestAppCo
     std::fs::create_dir_all(&dir).unwrap();
     let db_path = dir.join("stardict.db");
 
-    let (handle, view, settings) = open_settings(cx).await;
-    cx.update(|cx| {
-        let ecdict = settings.read(cx).ecdict.clone();
-        ecdict.update(cx, |ecdict, cx| {
-            ecdict.set_db_path_for_test(Some(db_path.clone()), cx);
-        });
-    });
+    let (handle, view, _) = open_settings_with(
+        |cx| {
+            let config = ConfigFile::default();
+            let providers = vec![ecdict::provider_settings_with_db_path(
+                config.clone(),
+                Some(db_path.clone()),
+                cx,
+            )];
+            AppSettings::with_providers(config, providers, cx)
+        },
+        cx,
+    )
+    .await;
 
     type_search(handle, &view, "ecdict", cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(
-            window
-                .try_find(("provider-enabled", Provider::Ecdict.index()))
-                .is_some()
-        );
+        assert!(window.try_find("provider-enabled-ecdict").is_some());
         assert!(window.try_find("ecdict-download").is_some());
         assert!(window.try_find("ecdict-delete").is_none());
     })
