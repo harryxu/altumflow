@@ -208,3 +208,144 @@ async fn ecdict_panel_shows_language_note_and_database_states(cx: &mut TestAppCo
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn provider_order_persists_and_normalizes_on_load(cx: &mut TestAppContext) {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-settings-order-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+    config
+        .save_section(
+            &[],
+            serde_json::json!({
+                "translator_order": ["ecdict", "removed-provider", "google", "ecdict"]
+            }),
+        )
+        .unwrap();
+
+    let settings = cx.update(|cx| cx.new(|cx| AppSettings::with_config(config.clone(), cx)));
+    let loaded = cx.update(|cx| settings.read(cx).provider_ids());
+    assert_eq!(
+        loaded,
+        vec![
+            ProviderId("ecdict"),
+            ProviderId("google"),
+            ProviderId("bing"),
+        ]
+    );
+
+    let moved = cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            settings.move_provider(
+                ProviderId("bing"),
+                ProviderId("ecdict"),
+                ProviderPlacement::Before,
+                cx,
+            )
+        })
+    });
+    assert!(moved);
+
+    // Repeating the same placement is a no-op.
+    let moved_again = cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            settings.move_provider(
+                ProviderId("bing"),
+                ProviderId("ecdict"),
+                ProviderPlacement::Before,
+                cx,
+            )
+        })
+    });
+    assert!(!moved_again);
+
+    let reloaded = cx.update(|cx| {
+        cx.new(|cx| AppSettings::with_config(config.clone(), cx))
+            .read(cx)
+            .provider_ids()
+    });
+    assert_eq!(
+        reloaded,
+        vec![
+            ProviderId("bing"),
+            ProviderId("ecdict"),
+            ProviderId("google"),
+        ]
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn move_provider_preserves_disabled_provider_relative_position(cx: &mut TestAppContext) {
+    let settings = cx.update(|cx| cx.new(|cx| AppSettings::with_config(ConfigFile::default(), cx)));
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).provider_ids()),
+        vec![
+            ProviderId("google"),
+            ProviderId("bing"),
+            ProviderId("ecdict"),
+        ]
+    );
+
+    // Even when `bing` is disabled/hidden in the popup, moving `ecdict` before `google`
+    // keeps `bing` right after `google`.
+    cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            assert!(settings.move_provider(
+                ProviderId("ecdict"),
+                ProviderId("google"),
+                ProviderPlacement::Before,
+                cx,
+            ));
+        });
+    });
+
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).provider_ids()),
+        vec![
+            ProviderId("ecdict"),
+            ProviderId("google"),
+            ProviderId("bing"),
+        ]
+    );
+}
+
+#[gpui::test]
+async fn settings_sidebar_reflects_reordered_providers_live(cx: &mut TestAppContext) {
+    let (handle, _, settings) = open_settings(cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let google_y = window.find("provider-enabled-google").bounds().origin.y;
+        let bing_y = window.find("provider-enabled-bing").bounds().origin.y;
+        let ecdict_y = window.find("provider-enabled-ecdict").bounds().origin.y;
+        assert!(google_y < bing_y);
+        assert!(bing_y < ecdict_y);
+    })
+    .unwrap();
+
+    cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            settings.move_provider(
+                ProviderId("ecdict"),
+                ProviderId("google"),
+                ProviderPlacement::Before,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let ecdict_y = window.find("provider-enabled-ecdict").bounds().origin.y;
+        let google_y = window.find("provider-enabled-google").bounds().origin.y;
+        let bing_y = window.find("provider-enabled-bing").bounds().origin.y;
+        assert!(ecdict_y < google_y);
+        assert!(google_y < bing_y);
+    })
+    .unwrap();
+}

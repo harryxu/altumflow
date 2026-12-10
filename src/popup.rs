@@ -9,8 +9,9 @@ use std::{
 mod tests;
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, ClipboardItem, Context, Entity, KeyBinding, MouseButton, Pixels,
-    SharedString, Size, Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
+    AnyWindowHandle, App, Bounds, ClipboardItem, Context, DragMoveEvent, Entity, EntityId,
+    KeyBinding, MouseButton, Pixels, SharedString, Size, Task, Window, WindowBounds,
+    WindowDecorations, WindowOptions, actions,
     assets::IconName as AssetIconName,
     base::Disableable,
     component::{
@@ -32,7 +33,7 @@ use gpui::{
 
 use crate::{
     desktop::{self, APP_ID, MAX_SOURCE_BYTES},
-    settings::{AppSettings, ProviderChanged, preferences::ConfigFile},
+    settings::{AppSettings, ProviderChanged, ProviderPlacement, preferences::ConfigFile},
     translation::{Language, ProviderId, TranslationError},
     ui::{SelectOption, follow_system_appearance, provider_title},
 };
@@ -96,6 +97,44 @@ enum ProviderResult {
     Failed(TranslationError),
 }
 
+#[derive(Clone, Copy)]
+struct DraggedProvider {
+    popup_id: EntityId,
+    provider: ProviderId,
+}
+
+struct DraggedProviderPreview {
+    settings: Entity<AppSettings>,
+    provider: ProviderId,
+}
+
+impl Render for DraggedProviderPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let title = match self.settings.read(cx).provider(self.provider) {
+            Some(provider) => provider_title(provider, px(16.), provider.name()).into_any_element(),
+            None => div().into_any_element(),
+        };
+        div()
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(theme.radius_lg)
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_md()
+            .text_size(px(14.))
+            .text_color(theme.foreground)
+            .child(title)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DropTarget {
+    provider: ProviderId,
+    placement: ProviderPlacement,
+}
+
 pub struct Popup {
     source: Entity<TextareaState>,
     source_dirty: bool,
@@ -109,6 +148,8 @@ pub struct Popup {
     first_render: Option<Instant>,
     auto_dismiss: bool,
     pin_warning: Option<&'static str>,
+    dragged_provider: Option<ProviderId>,
+    drop_target: Option<DropTarget>,
 }
 
 impl Popup {
@@ -186,6 +227,7 @@ impl Popup {
                         },
                     )
                     .detach();
+                    cx.observe(&settings, |_, _, cx| cx.notify()).detach();
                     AppSettings::observe_font_size(&settings, cx);
                     cx.observe_window_bounds(window, move |_, window, _| {
                         let viewport = window.viewport_size();
@@ -232,6 +274,8 @@ impl Popup {
                         first_render: None,
                         auto_dismiss,
                         pin_warning: None,
+                        dragged_provider: None,
+                        drop_target: None,
                     };
                     popup.replace(source, started, window, cx);
                     popup
@@ -503,13 +547,86 @@ impl Popup {
         cx.notify();
     }
 
-    fn provider_card(&self, id: ProviderId, cx: &Context<Self>) -> impl IntoElement {
+    fn default_drop_placement(
+        &self,
+        dragged: ProviderId,
+        target: ProviderId,
+        cx: &App,
+    ) -> ProviderPlacement {
+        let ids = self.settings.read(cx).provider_ids();
+        let dragged_ix = ids.iter().position(|&id| id == dragged);
+        let target_ix = ids.iter().position(|&id| id == target);
+        match (dragged_ix, target_ix) {
+            (Some(from), Some(to)) if from > to => ProviderPlacement::Before,
+            _ => ProviderPlacement::After,
+        }
+    }
+
+    fn provider_card(
+        &self,
+        id: ProviderId,
+        reorderable: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
         let expanded = self.preferences.borrow().is_expanded(id);
         let settings = self.settings.read(cx);
         let text_size = settings.font_size(cx);
-        let title = match settings.provider(id) {
-            Some(provider) => provider_title(provider, px(16.), provider.name()).into_any_element(),
-            None => div().into_any_element(),
+        let popup_id = cx.entity_id();
+        let drag_active = cx.has_active_drag();
+        let is_dragged = drag_active && self.dragged_provider == Some(id);
+        let drop_placement = self
+            .drop_target
+            .filter(|target| drag_active && target.provider == id)
+            .map(|target| target.placement);
+
+        let (provider_name, provider_header) = match settings.provider(id) {
+            Some(provider) => (
+                provider.name(),
+                provider_title(provider, px(16.), provider.name()).into_any_element(),
+            ),
+            None => ("", div().into_any_element()),
+        };
+        let title = if reorderable {
+            let settings_entity = self.settings.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .id(format!("provider-drag-handle-{}", id.as_str()))
+                        .on_drag(
+                            DraggedProvider {
+                                popup_id,
+                                provider: id,
+                            },
+                            move |drag, _, _, cx| {
+                                cx.new(|_| DraggedProviderPreview {
+                                    settings: settings_entity.clone(),
+                                    provider: drag.provider,
+                                })
+                            },
+                        )
+                        .child(
+                            Button::new(format!("provider-drag-{}", id.as_str()))
+                                .icon(
+                                    Icon::new(AssetIconName::GripVertical)
+                                        .xsmall()
+                                        .text_color(theme.muted_foreground),
+                                )
+                                .ghost()
+                                .xsmall()
+                                .cursor_grab()
+                                .accessibility_label(format!("Reorder {provider_name}"))
+                                .tooltip("Drag to reorder")
+                                .on_click(|_, _, cx| cx.stop_propagation()),
+                        ),
+                )
+                .child(provider_header)
+                .into_any_element()
+        } else {
+            provider_header
         };
         let content = match self.results.get(&id).unwrap_or(&ProviderResult::Empty) {
             ProviderResult::Ready(text) => div()
@@ -558,7 +675,7 @@ impl Popup {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(theme.muted_foreground)
                     .child(Spinner::new().xsmall())
                     .child("Translating…")
                     .into_any_element()
@@ -566,13 +683,98 @@ impl Popup {
             ProviderResult::Empty => div().into_any_element(),
         };
 
-        Accordion::new(format!("provider-{}", id.as_str()))
+        let accordion = Accordion::new(format!("provider-{}", id.as_str()))
             .bordered(true)
-            .bg(cx.theme().muted)
+            .bg(theme.muted)
             .item(|item| item.title(title).open(expanded).child(content))
             .on_toggle_click(cx.listener(move |popup, open: &[usize], window, cx| {
                 popup.set_provider_expanded(id, !open.is_empty(), window, cx);
-            }))
+            }));
+
+        div()
+            .id(format!("provider-card-{}", id.as_str()))
+            .relative()
+            .when(is_dragged, |card| card.opacity(0.5))
+            .when(reorderable, |card| {
+                card.on_drag_move(cx.listener(
+                    move |popup, event: &DragMoveEvent<DraggedProvider>, _, cx| {
+                        let drag = event.drag(cx);
+                        if drag.popup_id != cx.entity_id() {
+                            return;
+                        }
+                        let mut changed = false;
+                        if popup.dragged_provider != Some(drag.provider) {
+                            popup.dragged_provider = Some(drag.provider);
+                            changed = true;
+                        }
+                        if event.bounds.contains(&event.event.position) {
+                            let next = if drag.provider == id {
+                                None
+                            } else {
+                                let center_y = event.bounds.center().y;
+                                let placement = if event.event.position.y < center_y {
+                                    ProviderPlacement::Before
+                                } else if event.event.position.y > center_y {
+                                    ProviderPlacement::After
+                                } else {
+                                    popup.default_drop_placement(drag.provider, id, cx)
+                                };
+                                Some(DropTarget {
+                                    provider: id,
+                                    placement,
+                                })
+                            };
+                            if popup.drop_target != next {
+                                popup.drop_target = next;
+                                changed = true;
+                            }
+                        } else if popup
+                            .drop_target
+                            .is_some_and(|target| target.provider == id)
+                        {
+                            popup.drop_target = None;
+                            changed = true;
+                        }
+                        if changed {
+                            cx.notify();
+                        }
+                    },
+                ))
+                .on_drop(cx.listener(
+                    move |popup, drag: &DraggedProvider, _, cx| {
+                        if drag.popup_id != cx.entity_id() {
+                            return;
+                        }
+                        let placement = popup
+                            .drop_target
+                            .take()
+                            .filter(|target| target.provider == id)
+                            .map(|target| target.placement)
+                            .unwrap_or_else(|| popup.default_drop_placement(drag.provider, id, cx));
+                        popup.dragged_provider = None;
+                        if drag.provider != id {
+                            popup.settings.update(cx, |settings, cx| {
+                                settings.move_provider(drag.provider, id, placement, cx);
+                            });
+                        }
+                        cx.notify();
+                    },
+                ))
+            })
+            .child(accordion)
+            .when_some(drop_placement, |card, placement| {
+                let indicator = div()
+                    .absolute()
+                    .left(px(4.))
+                    .right(px(4.))
+                    .h(px(2.))
+                    .rounded_full()
+                    .bg(theme.primary);
+                card.child(match placement {
+                    ProviderPlacement::Before => indicator.top(px(-5.)),
+                    ProviderPlacement::After => indicator.bottom(px(-5.)),
+                })
+            })
     }
 }
 
@@ -686,12 +888,13 @@ impl Popup {
             );
         let settings = self.settings.read(cx);
         let all_providers = settings.provider_ids();
-        let mut providers = all_providers
+        let providers: Vec<ProviderId> = all_providers
             .iter()
             .copied()
             .filter(|&provider| settings.backend(provider, cx).is_some())
-            .peekable();
-        let no_available_providers = providers.peek().is_none();
+            .collect();
+        let no_available_providers = providers.is_empty();
+        let reorderable = providers.len() > 1;
         let source = div().flex_shrink_0().px(px(10.)).pt(px(8.)).child(source);
         let scroll = div()
             .id("translation-scroll")
@@ -706,7 +909,11 @@ impl Popup {
                     .flex_col()
                     .gap(px(8.))
                     .child(languages)
-                    .children(providers.map(|provider| self.provider_card(provider, cx)))
+                    .children(
+                        providers
+                            .into_iter()
+                            .map(|provider| self.provider_card(provider, reorderable, cx)),
+                    )
                     .when(no_available_providers, |content| {
                         let any_enabled = all_providers
                             .iter()

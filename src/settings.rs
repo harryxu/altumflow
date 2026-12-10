@@ -54,6 +54,12 @@ struct WindowState {
 #[derive(Clone, Copy)]
 pub struct ProviderChanged(pub ProviderId);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderPlacement {
+    Before,
+    After,
+}
+
 impl EventEmitter<ProviderChanged> for AppSettings {}
 
 /// Settings and lifecycle seam for a single translation provider.
@@ -117,6 +123,7 @@ impl AppSettings {
         providers: Vec<Rc<dyn ProviderSettings>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let providers = apply_saved_order(&config, providers);
         for provider in &providers {
             provider.subscribe_changes(cx);
         }
@@ -137,6 +144,61 @@ impl AppSettings {
             .iter()
             .map(|entry| entry.provider().id())
             .collect()
+    }
+
+    pub fn move_provider(
+        &mut self,
+        provider: ProviderId,
+        target: ProviderId,
+        placement: ProviderPlacement,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if provider == target {
+            return false;
+        }
+        let Some(from_ix) = self
+            .providers
+            .iter()
+            .position(|entry| entry.provider().id() == provider)
+        else {
+            return false;
+        };
+        if !self
+            .providers
+            .iter()
+            .any(|entry| entry.provider().id() == target)
+        {
+            return false;
+        }
+
+        let moved = self.providers.remove(from_ix);
+        let target_ix = self
+            .providers
+            .iter()
+            .position(|entry| entry.provider().id() == target)
+            .expect("target provider checked above");
+        let insert_ix = match placement {
+            ProviderPlacement::Before => target_ix,
+            ProviderPlacement::After => target_ix + 1,
+        };
+        self.providers.insert(insert_ix, moved);
+        if insert_ix == from_ix {
+            return false;
+        }
+
+        let order: Vec<&str> = self
+            .providers
+            .iter()
+            .map(|entry| entry.provider().id().as_str())
+            .collect();
+        if let Err(error) = self
+            .config
+            .save_section(&[], serde_json::json!({ "translator_order": order }))
+        {
+            eprintln!("Could not save translation provider order: {error}");
+        }
+        cx.notify();
+        true
     }
 
     pub fn provider(&self, id: ProviderId) -> Option<&dyn TranslationProvider> {
@@ -237,6 +299,7 @@ impl AppSettings {
             },
             cx,
             move |window, cx| {
+                let settings_entity = settings.clone();
                 let settings = settings.read(cx);
                 let general = settings.general.clone();
                 let provider_entries = settings.providers.clone();
@@ -254,6 +317,8 @@ impl AppSettings {
                     })
                     .detach();
                     cx.observe(&general, |_, _, cx| cx.notify()).detach();
+                    cx.observe(&settings_entity, |_, _, cx| cx.notify())
+                        .detach();
                     let providers = provider_entries
                         .into_iter()
                         .map(|entry| {
@@ -267,6 +332,7 @@ impl AppSettings {
                         selected: initial_section,
                         search_input,
                         focus_handle,
+                        settings: settings_entity,
                         general,
                         providers,
                         window_state,
@@ -296,6 +362,7 @@ pub(crate) struct SettingsWindow {
     selected: Section,
     search_input: Entity<InputState>,
     focus_handle: FocusHandle,
+    settings: Entity<AppSettings>,
     general: Entity<GeneralSettings>,
     providers: Vec<(Rc<dyn ProviderSettings>, Box<dyn ProviderPanel>)>,
     window_state: Rc<WindowState>,
@@ -328,10 +395,14 @@ impl Render for SettingsWindow {
         let query = self.search_input.read(cx).value().to_string();
         let general_matches = GeneralSettings::has_match(&query);
         let matching_providers: Vec<ProviderId> = self
-            .providers
-            .iter()
-            .filter(|(_, panel)| panel.has_match(&query, cx))
-            .map(|(entry, _)| entry.provider().id())
+            .settings
+            .read(cx)
+            .provider_ids()
+            .into_iter()
+            .filter(|&id| {
+                self.find_provider(id)
+                    .is_some_and(|(_, panel)| panel.has_match(&query, cx))
+            })
             .collect();
 
         let selected_visible = match self.selected {
@@ -521,6 +592,30 @@ impl Render for SettingsWindow {
                 ),
             )
     }
+}
+
+fn apply_saved_order(
+    config: &ConfigFile,
+    mut providers: Vec<Rc<dyn ProviderSettings>>,
+) -> Vec<Rc<dyn ProviderSettings>> {
+    let saved = config.load();
+    let Some(saved_ids) = saved["translator_order"].as_array() else {
+        return providers;
+    };
+    let mut ordered = Vec::with_capacity(providers.len());
+    for entry in saved_ids {
+        let Some(id) = entry.as_str() else {
+            continue;
+        };
+        if let Some(ix) = providers
+            .iter()
+            .position(|provider| provider.provider().id().as_str() == id)
+        {
+            ordered.push(providers.remove(ix));
+        }
+    }
+    ordered.extend(providers);
+    ordered
 }
 
 pub(super) fn matches_query(query: &str, haystacks: &[&str]) -> bool {

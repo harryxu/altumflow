@@ -361,3 +361,163 @@ async fn popup_preferences_persist_to_injected_config_file(cx: &mut TestAppConte
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn drag_reorders_providers_persists_and_preserves_translations(cx: &mut TestAppContext) {
+    struct StaticBackend {
+        text: &'static str,
+        calls: Mutex<usize>,
+    }
+
+    impl TranslationBackend for StaticBackend {
+        fn translate(
+            &self,
+            _: &str,
+            _: Option<Language>,
+            _: Language,
+        ) -> Result<Translation, TranslationError> {
+            *self.calls.lock().unwrap() += 1;
+            Ok(Translation {
+                text: self.text.to_owned(),
+            })
+        }
+    }
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-popup-order-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+
+    let stub_a = ProviderId("stub-a");
+    let stub_b = ProviderId("stub-b");
+    let stub_c = ProviderId("stub-c");
+    let backend_a = Arc::new(StaticBackend {
+        text: "Alpha",
+        calls: Mutex::new(0),
+    });
+    let backend_b = Arc::new(StaticBackend {
+        text: "Beta",
+        calls: Mutex::new(0),
+    });
+    let backend_c = Arc::new(StaticBackend {
+        text: "Gamma",
+        calls: Mutex::new(0),
+    });
+    let disabled_b = Rc::new(StubProviderSettings {
+        provider: StubProvider {
+            id: stub_b,
+            name: "Stub B",
+        },
+        enabled: Cell::new(false),
+        backend: backend_b.clone(),
+    });
+    let providers: Vec<Rc<dyn ProviderSettings>> = vec![
+        StubProviderSettings::new(stub_a, "Stub A", backend_a.clone()),
+        disabled_b,
+        StubProviderSettings::new(stub_c, "Stub C", backend_c.clone()),
+    ];
+
+    let (handle, view, settings) =
+        open_popup_with(Some(Language::English), config.clone(), providers, cx).await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("hello", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(*backend_a.calls.lock().unwrap(), 1);
+    assert_eq!(*backend_c.calls.lock().unwrap(), 1);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let a_y = window.find("provider-stub-a").bounds().origin.y;
+        let c_y = window.find("provider-stub-c").bounds().origin.y;
+        assert!(a_y < c_y);
+        assert!(window.try_find("provider-drag-stub-a").is_some());
+        assert!(window.try_find("provider-drag-stub-c").is_some());
+
+        // Clicking the drag handle without dragging must not collapse the card.
+        window.click("provider-drag-stub-c", cx);
+        window.render_frame(cx);
+        assert!(view.read(cx).preferences.borrow().is_expanded(stub_c));
+
+        // Drag Stub C onto Stub A to move Stub C above Stub A.
+        window.drag_to("provider-drag-stub-c", "provider-stub-a", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let a_y = window.find("provider-stub-a").bounds().origin.y;
+        let c_y = window.find("provider-stub-c").bounds().origin.y;
+        assert!(c_y < a_y);
+        assert!(view.read(cx).preferences.borrow().is_expanded(stub_a));
+        assert!(view.read(cx).preferences.borrow().is_expanded(stub_c));
+
+        // Ctrl+Shift+C copies the newly first provider's translation.
+        window.press("ctrl-shift-c", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    // Order persisted with disabled `stub-b` preserved after `stub-a`.
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).provider_ids()),
+        vec![stub_c, stub_a, stub_b]
+    );
+    // Reordering must not re-trigger translations.
+    assert_eq!(*backend_a.calls.lock().unwrap(), 1);
+    assert_eq!(*backend_c.calls.lock().unwrap(), 1);
+    // Clipboard received the new first provider's translation.
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("Gamma"));
+
+    // Reopening a fresh popup with reloaded settings displays the saved order.
+    let fresh_providers: Vec<Rc<dyn ProviderSettings>> = vec![
+        StubProviderSettings::new(stub_a, "Stub A", backend_a),
+        StubProviderSettings::new(stub_b, "Stub B", backend_b),
+        StubProviderSettings::new(stub_c, "Stub C", backend_c),
+    ];
+    let (reopened_handle, _, _) =
+        open_popup_with(Some(Language::English), config, fresh_providers, cx).await;
+    cx.update_window(reopened_handle, |_, window, cx| {
+        window.render_frame(cx);
+        let c_y = window.find("provider-stub-c").bounds().origin.y;
+        let a_y = window.find("provider-stub-a").bounds().origin.y;
+        let b_y = window.find("provider-stub-b").bounds().origin.y;
+        assert!(c_y < a_y);
+        assert!(a_y < b_y);
+    })
+    .unwrap();
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn single_visible_provider_hides_drag_handle(cx: &mut TestAppContext) {
+    let providers = vec![StubProviderSettings::new(
+        STUB_READY,
+        "Ready Stub",
+        Arc::new(RecordingBackend::default()),
+    )];
+    let (handle, _, _) = open_popup_with(
+        Some(Language::English),
+        ConfigFile::default(),
+        providers,
+        cx,
+    )
+    .await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("provider-stub-ready").is_some());
+        assert!(window.try_find("provider-drag-stub-ready").is_none());
+    })
+    .unwrap();
+}
