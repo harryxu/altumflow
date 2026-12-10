@@ -56,6 +56,16 @@ pub struct ProviderChanged(pub ProviderId);
 
 impl EventEmitter<ProviderChanged> for AppSettings {}
 
+/// Settings and lifecycle seam for a single translation provider.
+///
+/// Implement this in `src/settings/<provider>.rs` and register the adapter in
+/// `AppSettings::with_config`:
+/// - Reuse [`preferences::ProviderToggle`] for `translators.<id>.enabled` persistence.
+/// - Return `None` from [`backend`](Self::backend) when disabled, and
+///   `Some(Arc::new(UnconfiguredBackend(...)))` when enabled but missing prerequisites
+///   so the translation popup offers a Settings link (ADR 0006).
+/// - Forward provider state changes as [`ProviderChanged`] via
+///   [`subscribe_changes`](Self::subscribe_changes) so open popups re-translate.
 pub(crate) trait ProviderSettings {
     fn provider(&self) -> &dyn TranslationProvider;
 
@@ -74,6 +84,7 @@ pub(crate) trait ProviderSettings {
     ) -> Box<dyn ProviderPanel>;
 }
 
+/// Window-scoped settings panel created by [`ProviderSettings::open_panel`].
 pub(crate) trait ProviderPanel {
     fn has_match(&self, query: &str, cx: &App) -> bool;
 
