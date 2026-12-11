@@ -6,7 +6,12 @@ mod settings;
 mod translation;
 mod ui;
 
-use std::{cell::RefCell, env, rc::Rc, time::Instant};
+use std::{
+    cell::RefCell,
+    env,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context as _, Result, bail};
 use desktop::{Command, Instance, Selection};
@@ -52,7 +57,7 @@ fn main() -> Result<()> {
         desktop::register_shortcut(sender.clone());
     }
     gpui::application()
-        .with_assets(gpui::assets::AllAssets)
+        .with_assets(ui::AppAssets)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
             if env::var_os("ALTUMFLOW_TRACE").is_some() {
@@ -65,8 +70,28 @@ fn main() -> Result<()> {
                     // GPUI Kit measures an empty indent when first wrapping the
                     // source textarea. Warm that font fallback during startup.
                     gpui::WindowTextSystem::new(text_system).layout_line("", px(14.), &[], None);
+                    trim_heap();
                 })
                 .detach();
+            let pending_trim: Rc<RefCell<Option<gpui::Task<()>>>> = Rc::new(RefCell::new(None));
+            cx.on_window_closed({
+                let pending_trim = pending_trim.clone();
+                move |cx, _| {
+                    if !cx.windows().is_empty() {
+                        return;
+                    }
+                    let trim_task = cx.spawn(async move |cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(250))
+                            .await;
+                        if cx.update(|cx| cx.windows().is_empty()) {
+                            cx.background_executor().spawn(async { trim_heap() }).await;
+                        }
+                    });
+                    *pending_trim.borrow_mut() = Some(trim_task);
+                }
+            })
+            .detach();
             Popup::bind_keys(cx);
             settings::bind_keys(cx);
             let settings = cx.new(AppSettings::load);
@@ -175,3 +200,18 @@ fn main() -> Result<()> {
 
     Ok(())
 }
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_heap() {
+    unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> std::ffi::c_int;
+    }
+    // SAFETY: `malloc_trim(0)` is thread-safe in glibc and releases free
+    // heap pages back to the OS without invalidating live allocations.
+    unsafe {
+        malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn trim_heap() {}

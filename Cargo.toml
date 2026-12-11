@@ -24,3 +24,8 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 gpui-kit = { version = "0.13", default-features = false, features = ["test-support"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

@@ -1,10 +1,13 @@
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
 };
 
 use gpui::{
-    Context, FontWeight, Image, ImageFormat, MouseButton, Pixels, SharedString, Window,
+    AssetSource, Context, FontWeight, Image, ImageFormat, MouseButton, Pixels, Result,
+    SharedString, Window,
+    assets::{Assets, icon_assets},
     component::{ActiveTheme, Theme, ThemeMode, searchable_list::SearchableListItem},
     div, img,
     prelude::*,
@@ -12,6 +15,27 @@ use gpui::{
 };
 
 use crate::translation::{ProviderId, TranslationProvider};
+
+icon_assets!(ExtraIcons, [ArrowLeftRight, GripVertical, Pin]);
+
+/// Application asset source bundling component defaults and the three extra
+/// popup icons instead of embedding the entire Lucide catalog (`AllAssets`).
+pub struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(data) = ExtraIcons.load(path)? {
+            return Ok(Some(data));
+        }
+        Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut paths = ExtraIcons.list(path)?;
+        paths.extend(Assets.list(path)?);
+        Ok(paths)
+    }
+}
 
 /// Renders the provider's icon in full color, or `None` when the provider has no icon.
 pub fn provider_icon(provider: &dyn TranslationProvider, size: Pixels) -> Option<impl IntoElement> {
@@ -90,4 +114,33 @@ pub fn window_title(title: &'static str) -> impl IntoElement {
             window.start_window_move();
         })
         .child(title)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AssetSource as _, assets::IconName as AssetIconName, component::{IconName, IconNamed as _}};
+
+    use super::AppAssets;
+
+    #[test]
+    fn loads_all_used_popup_and_settings_icons() {
+        let paths = [
+            AssetIconName::ArrowLeftRight.path(),
+            AssetIconName::GripVertical.path(),
+            AssetIconName::Pin.path(),
+            IconName::Search.path(),
+            IconName::Settings.path(),
+            IconName::Globe.path(),
+            IconName::Close.path(),
+            IconName::Copy.path(),
+        ];
+
+        for path in paths {
+            let bytes = AppAssets
+                .load(path.as_ref())
+                .unwrap_or_else(|error| panic!("failed to load {path}: {error}"))
+                .unwrap_or_else(|| panic!("missing icon asset for {path}"));
+            assert!(!bytes.is_empty(), "empty icon asset for {path}");
+        }
+    }
 }
