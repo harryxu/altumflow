@@ -234,6 +234,7 @@ async fn provider_order_persists_and_normalizes_on_load(cx: &mut TestAppContext)
             ProviderId("ecdict"),
             ProviderId("google"),
             ProviderId("bing"),
+            ProviderId("freedict"),
         ]
     );
 
@@ -273,6 +274,7 @@ async fn provider_order_persists_and_normalizes_on_load(cx: &mut TestAppContext)
             ProviderId("bing"),
             ProviderId("ecdict"),
             ProviderId("google"),
+            ProviderId("freedict"),
         ]
     );
 
@@ -288,6 +290,7 @@ async fn move_provider_preserves_disabled_provider_relative_position(cx: &mut Te
             ProviderId("google"),
             ProviderId("bing"),
             ProviderId("ecdict"),
+            ProviderId("freedict"),
         ]
     );
 
@@ -310,6 +313,7 @@ async fn move_provider_preserves_disabled_provider_relative_position(cx: &mut Te
             ProviderId("ecdict"),
             ProviderId("google"),
             ProviderId("bing"),
+            ProviderId("freedict"),
         ]
     );
 }
@@ -348,4 +352,88 @@ async fn settings_sidebar_reflects_reordered_providers_live(cx: &mut TestAppCont
         assert!(google_y < bing_y);
     })
     .unwrap();
+}
+
+#[gpui::test]
+async fn freedict_panel_checks_selected_pair_and_manages_installed_dictionaries(
+    cx: &mut TestAppContext,
+) {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-settings-freedict-{unique}"));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let catalog = crate::translation::freedict::parse_catalog_json(
+        br#"[
+            {
+                "name": "eng-zho",
+                "headwords": 15000,
+                "releases": [
+                    {"platform": "dictd", "version": "0.2", "size": 1048576, "URL": "https://example.test/eng-zho.tar.xz"}
+                ]
+            },
+            {
+                "name": "eng-deu",
+                "headwords": 140000,
+                "releases": [
+                    {"platform": "dictd", "version": "1.9", "size": 5242880, "URL": "https://example.test/eng-deu.tar.xz"}
+                ]
+            }
+        ]"#,
+    )
+    .unwrap();
+
+    let (handle, view, _) = open_settings_with(
+        |cx| {
+            let config = ConfigFile::default();
+            let providers = vec![freedict::provider_settings_with_data_dir(
+                config.clone(),
+                Some(dir.clone()),
+                Some(catalog),
+                cx,
+            )];
+            AppSettings::with_providers(config, providers, cx)
+        },
+        cx,
+    )
+    .await;
+
+    type_search(handle, &view, "freedict", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("provider-enabled-freedict").is_some());
+        // Default selection (English -> Chinese) is in catalog but not downloaded yet.
+        assert!(window.try_find("freedict-download").is_some());
+        assert!(window.try_find("freedict-delete-selected").is_none());
+        assert!(window.try_find("freedict-installed-eng-zho").is_none());
+    })
+    .unwrap();
+
+    // Simulate downloaded English -> Chinese database.
+    let db_path = dir.join("eng-zho.db");
+    std::fs::write(&db_path, b"fixture-db").unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("freedict-download").is_none());
+        assert!(window.try_find("freedict-redownload").is_some());
+        assert!(window.try_find("freedict-delete-selected").is_some());
+        assert!(window.try_find("freedict-redownload-eng-zho").is_some());
+        assert!(window.try_find("freedict-delete-eng-zho").is_some());
+        window.click("freedict-delete-eng-zho", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert!(!db_path.exists());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("freedict-download").is_some());
+        assert!(window.try_find("freedict-delete-selected").is_none());
+        assert!(window.try_find("freedict-delete-eng-zho").is_none());
+    })
+    .unwrap();
+
+    let _ = std::fs::remove_dir_all(dir);
 }

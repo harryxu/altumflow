@@ -10,8 +10,14 @@ A translation initiated with a global shortcut after selecting text in another a
 **Source text**  
 The text the user submits to Altumflow for translation.
 
+**Source language**  
+The language of the **source text**, which may be chosen explicitly or left unset for automatic detection.
+
 **Target language**  
 The language the user wants the **source text** translated into.
+
+**Language pair**  
+A directed combination of a **source language** and a **target language** (`source → target`).
 
 **Translated text**  
 The result of translating the **source text** into the **target language**.

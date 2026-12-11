@@ -7,6 +7,7 @@
 
 pub(crate) mod bing;
 pub(crate) mod ecdict;
+pub(crate) mod freedict;
 pub(crate) mod google;
 mod http;
 pub mod workflow;
@@ -46,7 +47,7 @@ pub fn overflow_removal_range(
     Some(start..end)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Language {
     English,
     Chinese,

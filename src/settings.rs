@@ -1,5 +1,6 @@
 mod bing;
 mod ecdict;
+mod freedict;
 mod general;
 mod google;
 pub(crate) mod preferences;
@@ -116,6 +117,7 @@ impl AppSettings {
             google::provider_settings(config.clone(), cx),
             bing::provider_settings(config.clone(), cx),
             ecdict::provider_settings(config.clone(), cx),
+            freedict::provider_settings(config.clone(), cx),
         ];
         Self::with_providers(config, providers, cx)
     }
