@@ -101,19 +101,27 @@ fn is_kde() -> bool {
 }
 
 #[cfg(target_os = "linux")]
+fn is_omarchy() -> bool {
+    let os_release = fs::read_to_string("/etc/os-release")
+        .or_else(|_| fs::read_to_string("/usr/lib/os-release"));
+    os_release.is_ok_and(|release| {
+        release.lines().any(|line| {
+            line.strip_prefix("ID=")
+                .is_some_and(|id| id.trim_matches(['"', '\'']) == "omarchy")
+        })
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_omarchy() -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
 pub fn prepare_popup(auto_dismiss: bool, pinned: bool) -> Result<()> {
     if is_hyprland() {
-        let os_release = fs::read_to_string("/etc/os-release")
-            .or_else(|_| fs::read_to_string("/usr/lib/os-release"));
-        let is_omarchy = os_release.is_ok_and(|release| {
-            release.lines().any(|line| {
-                line.strip_prefix("ID=")
-                    .is_some_and(|id| id.trim_matches(['"', '\'']) == "omarchy")
-            })
-        });
-
         let mut script = String::new();
-        if is_omarchy {
+        if is_omarchy() {
             let class = APP_ID.replace('.', "\\.");
             script.push_str(&format!(
                 r#"

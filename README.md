@@ -25,6 +25,14 @@ Use `./target/release/altumflow` if you built from source and the binary is outs
 
 Altumflow attempts to register a **Translate selection** action through the Global Shortcuts portal. If you set up your own desktop shortcut, bind it to `altumflow translate -s` and use the absolute path if needed. Set `ALTUMFLOW_NO_PORTAL=1` when starting Altumflow to skip portal registration and use only the desktop binding.
 
+### Tray icon
+
+On Omarchy, Altumflow installs its symbolic tray icon into
+`${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/status` at startup.
+Omarchy 4.6's tray colors the icon with the current bar text color, including
+custom bar colors and theme changes. Other Linux desktops and failed icon
+installs use the outlined bitmap icon.
+
 ### Popup behavior
 
 The app ID is `io.github.harryxu.Altumflow`. On Omarchy with Hyprland, Altumflow registers runtime rules that float the translation popup and hide its compositor title bar. When Hyprland has shadows enabled, the popup keeps its shadow on both floating and tiled workspaces. Drag the empty space to the left of the popup buttons to move it. Drag the lower-right corner to resize it. Altumflow remembers the size until the resident process exits.
