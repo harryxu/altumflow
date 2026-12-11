@@ -793,87 +793,49 @@ impl TranslationBackend for FreeDictBackend {
     }
 }
 
-fn candidate_source_languages(text: &str) -> [Language; 6] {
-    let has_kana = text
+fn candidate_source_languages(text: &str) -> Vec<Language> {
+    let preferred: &[Language] = if text
         .chars()
-        .any(|ch| matches!(ch, '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}'));
-    if has_kana {
-        return [
-            Language::Japanese,
-            Language::Chinese,
-            Language::English,
-            Language::German,
-            Language::French,
-            Language::Korean,
-        ];
-    }
-
-    let has_hangul = text
+        .any(|ch| matches!(ch, '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}'))
+    {
+        &[Language::Japanese, Language::Chinese]
+    } else if text.chars().any(|ch| {
+        matches!(
+            ch,
+            '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}'
+        )
+    }) {
+        &[Language::Korean]
+    } else if text
         .chars()
-        .any(|ch| matches!(ch, '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}'));
-    if has_hangul {
-        return [
-            Language::Korean,
-            Language::English,
-            Language::Japanese,
-            Language::Chinese,
-            Language::German,
-            Language::French,
-        ];
-    }
-
-    let has_han = text
+        .any(|ch| matches!(ch, '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}'))
+    {
+        &[Language::Chinese, Language::Japanese]
+    } else if text
         .chars()
-        .any(|ch| matches!(ch, '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}'));
-    if has_han {
-        return [
-            Language::Chinese,
-            Language::Japanese,
-            Language::English,
-            Language::Korean,
-            Language::German,
-            Language::French,
-        ];
-    }
-
-    let has_german = text.chars().any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'ß' | 'Ä' | 'Ö' | 'Ü'));
-    if has_german {
-        return [
-            Language::German,
-            Language::English,
-            Language::French,
-            Language::Japanese,
-            Language::Chinese,
-            Language::Korean,
-        ];
-    }
-
-    let has_french = text.chars().any(|ch| {
+        .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'ß' | 'Ä' | 'Ö' | 'Ü'))
+    {
+        &[Language::German]
+    } else if text.chars().any(|ch| {
         matches!(
             ch,
             'é' | 'è' | 'ê' | 'ë' | 'à' | 'â' | 'ç' | 'î' | 'ï' | 'ô' | 'ù' | 'û' | 'ÿ' | 'œ' | 'æ'
                 | 'É' | 'È' | 'Ê' | 'Ë' | 'À' | 'Â' | 'Ç' | 'Î' | 'Ï' | 'Ô' | 'Ù' | 'Û' | 'Ÿ' | 'Œ' | 'Æ'
         )
-    });
-    if has_french {
-        return [
-            Language::French,
-            Language::English,
-            Language::German,
-            Language::Japanese,
-            Language::Chinese,
-            Language::Korean,
-        ];
-    }
+    }) {
+        &[Language::French]
+    } else {
+        &[]
+    };
 
-    [
-        Language::English,
-        Language::German,
-        Language::French,
-        Language::Japanese,
-        Language::Chinese,
-        Language::Korean,
-    ]
+    let mut ordered = Vec::with_capacity(Language::ALL.len());
+    ordered.extend_from_slice(preferred);
+    for language in Language::ALL {
+        if !ordered.contains(&language) {
+            ordered.push(language);
+        }
+    }
+    ordered
 }
 
 fn query_database(db_path: &Path, word: &str) -> Result<Option<String>, TranslationError> {
