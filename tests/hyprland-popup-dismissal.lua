@@ -128,4 +128,32 @@ policy.pinned = false
 assert(policy.apply_pin())
 click(272, 650, 340)
 assert(closes == 4, "unpinning should respect the auto-dismiss override")
+
+-- A restarted UI worker in the same daemon session updates policy.owner while keeping policy.session.
+monitors = {
+    { x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true },
+    { x = 1920, y = 0, width = 3840, height = 2160, scale = 2, transform = 0, enabled = true },
+}
+policy.session = 500
+policy.owner = 501
+popup.pid = 501
+popup.at = { x = 2240, y = 180 }
+listeners["window.close"](popup)
+assert(policy.last_position and policy.last_position.x == 2240 and policy.last_position.y == 180)
+-- Simulate a fresh UI worker (pid 502) in the same daemon session (session 500).
+policy.owner = 502
+local restarted_popup = {
+    pid = 502,
+    class = policy.class,
+    stable_id = 11,
+    floating = true,
+    pinned = false,
+    visible = true,
+    at = { x = 700, y = 286 },
+    size = { x = 520, y = 508 },
+}
+windows = { restarted_popup }
+listeners["window.open"](restarted_popup)
+assert(moves == 2 and restarted_popup.at.x == 2240 and restarted_popup.at.y == 180,
+    "a restarted UI worker in the same daemon session should restore the saved position")
 print("Hyprland popup checks passed")

@@ -41,6 +41,7 @@ pub struct PopupSession {
     pub size: Size<Pixels>,
     pub source: Option<Language>,
     pub target: Language,
+    on_change: Option<async_channel::Sender<altumflow_ipc::SessionState>>,
 }
 
 impl Default for PopupSession {
@@ -49,6 +50,63 @@ impl Default for PopupSession {
             size: size(px(520.), px(508.)),
             source: None,
             target: Language::Chinese,
+            on_change: None,
+        }
+    }
+}
+
+impl PopupSession {
+    pub fn from_ipc(
+        state: &altumflow_ipc::SessionState,
+        on_change: async_channel::Sender<altumflow_ipc::SessionState>,
+    ) -> Self {
+        let width = if state.width.is_finite() && state.width > 0.0 {
+            state.width
+        } else {
+            altumflow_ipc::DEFAULT_POPUP_WIDTH
+        };
+        let height = if state.height.is_finite() && state.height > 0.0 {
+            state.height
+        } else {
+            altumflow_ipc::DEFAULT_POPUP_HEIGHT
+        };
+        Self {
+            size: size(px(width), px(height)),
+            source: state.source_language.as_deref().and_then(Language::from_name),
+            target: Language::from_name(&state.target_language).unwrap_or(Language::Chinese),
+            on_change: Some(on_change),
+        }
+    }
+
+    pub fn to_ipc(&self) -> altumflow_ipc::SessionState {
+        altumflow_ipc::SessionState {
+            width: f32::from(self.size.width),
+            height: f32::from(self.size.height),
+            source_language: self.source.map(|language| language.name().to_owned()),
+            target_language: self.target.name().to_owned(),
+        }
+    }
+
+    fn set_size(&mut self, next: Size<Pixels>) {
+        if self.size == next {
+            return;
+        }
+        self.size = next;
+        self.notify_change();
+    }
+
+    fn set_languages(&mut self, source: Option<Language>, target: Language) {
+        if self.source == source && self.target == target {
+            return;
+        }
+        self.source = source;
+        self.target = target;
+        self.notify_change();
+    }
+
+    fn notify_change(&self) {
+        if let Some(sender) = &self.on_change {
+            let _ = sender.try_send(self.to_ipc());
         }
     }
 }
@@ -163,10 +221,10 @@ impl Popup {
                     cx.observe_window_bounds(window, move |_, window, _| {
                         let viewport = window.viewport_size();
                         let insets = window_paddings(window);
-                        session_for_bounds.borrow_mut().size = size(
+                        session_for_bounds.borrow_mut().set_size(size(
                             viewport.width - insets.left - insets.right,
                             viewport.height - insets.top - insets.bottom,
-                        );
+                        ));
                     })
                     .detach();
                     if !host.manages_dismiss_and_pin_on_open() {
@@ -471,9 +529,10 @@ impl Popup {
                         .set_languages(next_source, next_target, &expanded);
                 if changed {
                     {
-                        let mut session = popup.session.borrow_mut();
-                        session.source = next_source;
-                        session.target = next_target;
+                        popup
+                            .session
+                            .borrow_mut()
+                            .set_languages(next_source, next_target);
                     }
                     if !requests.is_empty() {
                         popup.clear_results();
@@ -497,9 +556,9 @@ impl Popup {
             return;
         };
         {
-            let mut session = self.session.borrow_mut();
-            session.source = new_source;
-            session.target = new_target;
+            self.session
+                .borrow_mut()
+                .set_languages(new_source, new_target);
         }
 
         self.source_language.update(cx, |select, cx| {

@@ -17,11 +17,13 @@ cargo build --release --locked
 | --- | --- |
 | `altumflow translate` | Opens the popup with an empty source field for manual input. |
 | `altumflow translate -s` | Opens the popup and fills the source field with the current Wayland selection, if available. |
-| `altumflow serve` | Starts the resident process without opening the popup. Running `altumflow` with no arguments does the same thing. |
-| `altumflow quit` | Stops the resident process. |
+| `altumflow serve` | Starts the lightweight resident daemon without opening the popup. Running `altumflow` with no arguments does the same thing. |
+| `altumflow quit` | Stops the resident daemon and any active UI worker. |
 | `altumflow --help` | Prints command-line help. |
 
-Use `./target/release/altumflow` if you built from source and the binary is outside your shell's search path.
+Altumflow runs as two processes: `altumflow` is a lightweight resident daemon (no GPUI or Vulkan dependencies) that handles the tray icon, global shortcut, single-instance socket, and Wayland primary selection; `altumflow-ui` is spawned on demand to render the translation popup and Settings window and exits after an idle grace period (default 30 seconds, configurable with `ALTUMFLOW_UI_IDLE_SECS`) once all windows close and no dictionary downloads are running.
+
+Use `./target/release/altumflow` if you built from source and the binary is outside your shell's search path (`altumflow` locates the sibling `altumflow-ui` binary automatically, or via `ALTUMFLOW_UI_BIN`).
 
 Altumflow attempts to register a **Translate selection** action through the Global Shortcuts portal. If you set up your own desktop shortcut, bind it to `altumflow translate -s` and use the absolute path if needed. Set `ALTUMFLOW_NO_PORTAL=1` when starting Altumflow to skip portal registration and use only the desktop binding.
 

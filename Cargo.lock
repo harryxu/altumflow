@@ -235,21 +235,42 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 name = "altumflow"
 version = "0.1.0"
 dependencies = [
+ "altumflow-ipc",
+ "anyhow",
+ "ashpd",
+ "async-channel",
+ "futures-lite",
+ "ksni",
+ "rustix",
+ "serde_json",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "wl-clipboard-rs",
+]
+
+[[package]]
+name = "altumflow-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "altumflow-ui"
+version = "0.1.0"
+dependencies = [
+ "altumflow-ipc",
  "anyhow",
  "ashpd",
  "async-channel",
  "futures-lite",
  "gpui-kit",
- "ksni",
  "rusqlite",
- "rustix",
  "serde-saphyr",
  "serde_json",
  "url",
- "wayland-client",
- "wayland-protocols",
- "wayland-protocols-wlr",
- "wl-clipboard-rs",
  "zip",
 ]
 

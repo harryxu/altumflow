@@ -23,8 +23,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+app_pids() {
+    printf '%s\n' "$pid"
+    pgrep -P "$pid" 2>/dev/null || true
+}
+
 for ((i=0; i<180; i++)); do
-    if swaymsg -r -t get_tree | jq -e --argjson pid "$pid"         'any(.. | objects; .pid == $pid and .app_id == "io.github.harryxu.Altumflow")' >/dev/null; then
+    pids="$(app_pids | jq -R 'tonumber' | jq -s '.')"
+    if swaymsg -r -t get_tree | jq -e --argjson pids "$pids" \
+        'any(.. | objects; (.pid as $p | $pids | index($p)) and .app_id == "io.github.harryxu.Altumflow")' >/dev/null; then
         echo "Translation popup opened on Sway"
         if [[ -e "$fixture/called" ]]; then
             echo "Sway activation unexpectedly attempted to use hyprctl" >&2

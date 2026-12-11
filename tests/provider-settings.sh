@@ -71,9 +71,16 @@ cleanup() {
 pid=$!
 trap cleanup EXIT
 
+app_pids() {
+    printf '%s\n' "$pid"
+    pgrep -P "$pid" 2>/dev/null || true
+}
+
 window() {
-    swaymsg -r -t get_tree | jq -c --argjson pid "$pid" --arg app "$1" \
-        'first(.. | objects | select(.pid == $pid and .app_id == $app))'
+    local pids
+    pids="$(app_pids | jq -R 'tonumber' | jq -s '.')"
+    swaymsg -r -t get_tree | jq -c --argjson pids "$pids" --arg app "$1" \
+        'first(.. | objects | select((.pid as $p | $pids | index($p)) and .app_id == $app))'
 }
 await_window() {
     local result

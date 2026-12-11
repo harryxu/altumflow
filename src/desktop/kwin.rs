@@ -2,6 +2,7 @@ use std::{
     env, fs,
     io::Write as _,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -14,13 +15,15 @@ const KWIN_BUS: &str = "org.kde.KWin";
 const KWIN_SCRIPTING_PATH: &str = "/Scripting";
 const KWIN_SCRIPTING_INTERFACE: &str = "org.kde.kwin.Scripting";
 
-fn popup_script_name() -> String {
-    format!("altumflow-popup-{}", std::process::id())
+static SCRIPT_LOADED_FOR_WORKER: AtomicBool = AtomicBool::new(false);
+
+fn popup_script_name(session_owner_pid: u32) -> String {
+    format!("altumflow-popup-{session_owner_pid}")
 }
 
-pub(super) async fn prepare_popup() -> Result<()> {
+pub(super) async fn prepare_popup(session_owner_pid: u32) -> Result<()> {
     let connection = connect().await?;
-    let plugin_name = popup_script_name();
+    let plugin_name = popup_script_name(session_owner_pid);
     let loaded: bool = connection
         .call_method(
             Some(KWIN_BUS),
@@ -33,7 +36,20 @@ pub(super) async fn prepare_popup() -> Result<()> {
         .body()
         .deserialize()?;
     if loaded {
-        return Ok(());
+        if SCRIPT_LOADED_FOR_WORKER.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        // A previous UI worker in this daemon session loaded the script with its
+        // own PID. Reload so `altumflowPopupOwner` matches this worker's PID.
+        let _ = connection
+            .call_method(
+                Some(KWIN_BUS),
+                KWIN_SCRIPTING_PATH,
+                Some(KWIN_SCRIPTING_INTERFACE),
+                "unloadScript",
+                &(plugin_name.as_str(),),
+            )
+            .await;
     }
 
     let pid = std::process::id();
@@ -44,22 +60,10 @@ pub(super) async fn prepare_popup() -> Result<()> {
     let path = write_temp_script("popup", &script)?;
     let result = load_and_run(&connection, &path, &plugin_name, false).await;
     let _ = fs::remove_file(path);
+    if result.is_ok() {
+        SCRIPT_LOADED_FOR_WORKER.store(true, Ordering::Relaxed);
+    }
     result
-}
-
-pub(super) async fn cleanup_popup() -> Result<()> {
-    let connection = connect().await?;
-    let plugin_name = popup_script_name();
-    let _ = connection
-        .call_method(
-            Some(KWIN_BUS),
-            KWIN_SCRIPTING_PATH,
-            Some(KWIN_SCRIPTING_INTERFACE),
-            "unloadScript",
-            &(plugin_name.as_str(),),
-        )
-        .await;
-    Ok(())
 }
 
 pub(super) async fn set_popup_pinned(pinned: bool) -> Result<()> {

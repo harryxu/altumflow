@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use altumflow_ipc::MAX_SOURCE_BYTES;
 use anyhow::{Context as _, Result, bail};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop, event_created_child,
@@ -22,8 +23,6 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_offer_v1 as wlr_offer,
 };
 use wl_clipboard_rs::paste::{MimeType, select_mime_type};
-
-use crate::translation::MAX_SOURCE_BYTES;
 
 const SELECTION_TIMEOUT: Duration = Duration::from_millis(350);
 

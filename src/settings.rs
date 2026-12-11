@@ -82,6 +82,12 @@ pub(crate) trait ProviderSettings {
 
     fn backend(&self, cx: &App) -> Option<Arc<dyn TranslationBackend>>;
 
+    /// Returns `true` while this provider has active background work (such as a
+    /// dictionary download) that should keep the UI worker alive after windows close.
+    fn has_background_work(&self, _cx: &App) -> bool {
+        false
+    }
+
     fn subscribe_changes(&self, cx: &mut Context<AppSettings>);
 
     fn open_panel(
@@ -284,6 +290,12 @@ impl AppSettings {
 
     pub fn window_is_open(&self) -> bool {
         self.window.opening.get() || self.window.handle.get().is_some()
+    }
+
+    pub fn has_background_work(&self, cx: &App) -> bool {
+        self.providers
+            .iter()
+            .any(|entry| entry.has_background_work(cx))
     }
 
     pub fn open(settings: Entity<Self>, cx: &mut App) -> Task<bool> {

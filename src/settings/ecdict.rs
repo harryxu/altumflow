@@ -88,6 +88,13 @@ impl ProviderSettings for EcdictProviderSettings {
         self.0.read(cx).backend()
     }
 
+    fn has_background_work(&self, cx: &App) -> bool {
+        matches!(
+            self.0.read(cx).download_state,
+            DownloadState::Downloading { .. }
+        )
+    }
+
     fn subscribe_changes(&self, cx: &mut Context<AppSettings>) {
         cx.subscribe(&self.0, |_, _, event: &ProviderChanged, cx| {
             cx.emit(*event);

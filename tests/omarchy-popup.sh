@@ -19,8 +19,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
+app_pids() {
+    printf '%s\n' "$pid"
+    pgrep -P "$pid" 2>/dev/null || true
+}
+
 popup() {
-    hyprctl -j clients | jq -c --argjson pid "$pid"         'first(.[] | select(.pid == $pid and .class == "io.github.harryxu.Altumflow") | {address, floating, at, size})'
+    local pids
+    pids="$(app_pids | jq -R 'tonumber' | jq -s '.')"
+    hyprctl -j clients | jq -c --argjson pids "$pids" \
+        'first(.[] | select((.pid as $p | $pids | index($p)) and .class == "io.github.harryxu.Altumflow") | {address, floating, at, size})'
 }
 
 await_popup() {

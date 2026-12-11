@@ -113,6 +113,12 @@ impl ProviderSettings for FreeDictProviderSettings {
         self.0.read(cx).backend()
     }
 
+    fn has_background_work(&self, cx: &App) -> bool {
+        let state = self.0.read(cx);
+        matches!(state.download_state, DownloadState::Downloading { .. })
+            || matches!(state.catalog_state, CatalogState::Loading)
+    }
+
     fn subscribe_changes(&self, cx: &mut Context<AppSettings>) {
         cx.subscribe(&self.0, |_, _, event: &ProviderChanged, cx| {
             cx.emit(*event);

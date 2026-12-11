@@ -12,7 +12,7 @@ pub(crate) mod google;
 mod http;
 pub mod workflow;
 
-pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
+pub use altumflow_ipc::MAX_SOURCE_BYTES;
 
 /// Returns the UTF-8-safe prefix of `pasted` that fits within `max_bytes`
 /// when replacing `selected_len` bytes in text of `current_len` bytes.
@@ -76,6 +76,10 @@ impl Language {
             Self::French => "French",
             Self::German => "German",
         }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|language| language.name() == name)
     }
 }
 

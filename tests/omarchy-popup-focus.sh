@@ -49,12 +49,21 @@ fixture_focused() {
     hyprctl -j activewindow | jq -e --arg class "$class" '.class == $class' >/dev/null
 }
 
+app_pids() {
+    printf '%s\n' "$app_pid"
+    pgrep -P "$app_pid" 2>/dev/null || true
+}
+
 popup_focused() {
-    hyprctl -j activewindow | jq -e --argjson pid "$app_pid" '.pid == $pid' >/dev/null
+    local pids
+    pids="$(app_pids | jq -R 'tonumber' | jq -s '.')"
+    hyprctl -j activewindow | jq -e --argjson pids "$pids" '.pid as $p | $pids | index($p) != null' >/dev/null
 }
 
 popup_hidden() {
-    hyprctl -j clients | jq -e --argjson pid "$app_pid" 'all(.[]; .pid != $pid)' >/dev/null
+    local pids
+    pids="$(app_pids | jq -R 'tonumber' | jq -s '.')"
+    hyprctl -j clients | jq -e --argjson pids "$pids" 'all(.[]; (.pid as $p | $pids | index($p)) == null)' >/dev/null
 }
 
 await_condition "The fixture window did not open" fixture_focused
