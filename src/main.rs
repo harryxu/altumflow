@@ -101,8 +101,8 @@ fn main() -> Result<()> {
             Popup::bind_keys(cx);
             settings::bind_keys(cx);
             let settings = cx.new(AppSettings::load);
-            let initial_shortcut = settings.read(cx).translate_selection_shortcut(cx);
-            desktop::start_shortcuts(sender.clone(), initial_shortcut);
+            let initial_shortcuts = settings.read(cx).global_shortcuts(cx);
+            desktop::start_shortcuts(sender.clone(), &initial_shortcuts);
             desktop::start_tray(sender, cx);
             let auto_dismiss =
                 env::var_os("ALTUMFLOW_KEEP_POPUP_OPEN").as_deref() != Some("1".as_ref());

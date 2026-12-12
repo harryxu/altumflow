@@ -8,7 +8,7 @@ use async_channel::Sender;
 
 use super::{
     Command, PopupHost,
-    shortcut::{GlobalShortcut, GlobalShortcutHost},
+    shortcut::{GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost},
 };
 
 mod selection;
@@ -27,9 +27,12 @@ pub fn system_shortcut_host() -> Arc<dyn GlobalShortcutHost> {
     shared_shortcut_host().clone()
 }
 
-pub fn start_shortcuts(sender: Sender<Command>, initial: Option<GlobalShortcut>) {
+pub fn start_shortcuts(
+    sender: Sender<Command>,
+    initial: &[(GlobalShortcutAction, Option<GlobalShortcut>)],
+) {
     if let Err(error) = shared_shortcut_host().install(sender, initial) {
-        eprintln!("Could not register the macOS global shortcut. {error:#}");
+        eprintln!("Could not register the macOS global shortcuts. {error:#}");
     }
 }
 

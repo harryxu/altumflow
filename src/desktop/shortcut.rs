@@ -1,13 +1,35 @@
 use anyhow::Result;
 
-/// Platform-independent seam for managing the global selection-translation shortcut.
+/// Global shortcut actions that can be bound in desktop settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GlobalShortcutAction {
+    TranslateSelection,
+    Translate,
+}
+
+impl GlobalShortcutAction {
+    pub const ALL: [Self; 2] = [Self::TranslateSelection, Self::Translate];
+
+    pub const fn config_key(self) -> &'static str {
+        match self {
+            Self::TranslateSelection => "translate_selection",
+            Self::Translate => "translate",
+        }
+    }
+}
+
+/// Platform-independent seam for managing global shortcuts.
 pub trait GlobalShortcutHost: Send + Sync {
     /// Returns `true` when the desktop platform allows Altumflow to record and
     /// register global shortcuts directly inside Settings.
     fn supports_in_app_binding(&self) -> bool;
 
-    /// Registers, updates, or unregisters (`None`) the selection-translation shortcut.
-    fn set_translate_selection(&self, shortcut: Option<GlobalShortcut>) -> Result<()>;
+    /// Registers, updates, or unregisters (`None`) the given global shortcut action.
+    fn set_shortcut(
+        &self,
+        action: GlobalShortcutAction,
+        shortcut: Option<GlobalShortcut>,
+    ) -> Result<()>;
 
     /// Temporarily pauses or resumes global shortcut dispatch (e.g. while recording).
     fn set_paused(&self, paused: bool);

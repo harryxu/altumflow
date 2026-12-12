@@ -30,7 +30,7 @@ use gpui::{
 use crate::{
     desktop::{
         self,
-        shortcut::{GlobalShortcut, GlobalShortcutHost},
+        shortcut::{GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost},
     },
     translation::{ProviderId, TranslationBackend, TranslationProvider},
     ui::{follow_system_appearance, provider_title, window_title},
@@ -173,8 +173,13 @@ impl AppSettings {
         }
     }
 
-    pub fn translate_selection_shortcut(&self, cx: &App) -> Option<GlobalShortcut> {
-        self.general.read(cx).translate_selection_shortcut()
+    pub fn global_shortcuts(&self, cx: &App) -> [(GlobalShortcutAction, Option<GlobalShortcut>); 2] {
+        self.general.read(cx).global_shortcuts()
+    }
+
+    #[cfg(test)]
+    pub(super) fn shortcut(&self, action: GlobalShortcutAction, cx: &App) -> Option<GlobalShortcut> {
+        self.general.read(cx).shortcut(action)
     }
 
     #[cfg(test)]

@@ -18,7 +18,7 @@ pub use selection::Selection;
 
 use super::{
     APP_ID, Command, PopupHost,
-    shortcut::{GlobalShortcut, GlobalShortcutHost},
+    shortcut::{GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost},
 };
 
 struct UnsupportedShortcutHost;
@@ -28,7 +28,11 @@ impl GlobalShortcutHost for UnsupportedShortcutHost {
         false
     }
 
-    fn set_translate_selection(&self, _shortcut: Option<GlobalShortcut>) -> Result<()> {
+    fn set_shortcut(
+        &self,
+        _action: GlobalShortcutAction,
+        _shortcut: Option<GlobalShortcut>,
+    ) -> Result<()> {
         bail!("In-app global shortcut binding is not supported on this Linux desktop")
     }
 
@@ -39,7 +43,11 @@ pub fn system_shortcut_host() -> Arc<dyn GlobalShortcutHost> {
     Arc::new(UnsupportedShortcutHost)
 }
 
-pub fn start_shortcuts(_sender: Sender<Command>, _initial: Option<GlobalShortcut>) {}
+pub fn start_shortcuts(
+    _sender: Sender<Command>,
+    _initial: &[(GlobalShortcutAction, Option<GlobalShortcut>)],
+) {
+}
 
 pub fn shutdown_shortcuts() {}
 

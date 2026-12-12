@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     ffi::c_void,
     ptr,
     sync::{Arc, Mutex},
@@ -9,7 +10,9 @@ use async_channel::Sender;
 
 use crate::desktop::{
     Command,
-    shortcut::{GlobalShortcut, GlobalShortcutHost, ShortcutKey, ShortcutModifiers},
+    shortcut::{
+        GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost, ShortcutKey, ShortcutModifiers,
+    },
 };
 
 const CMD_KEY: u32 = 1 << 8;
@@ -23,7 +26,8 @@ const K_EVENT_PARAM_DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
 const TYPE_EVENT_HOT_KEY_ID: u32 = u32::from_be_bytes(*b"hkid");
 
 const HOTKEY_SIGNATURE: u32 = u32::from_be_bytes(*b"ALTF");
-const HOTKEY_ID: u32 = 1;
+const HOTKEY_ID_TRANSLATE_SELECTION: u32 = 1;
+const HOTKEY_ID_TRANSLATE: u32 = 2;
 const EVENT_NOT_HANDLED_ERR: i32 = -9874;
 
 type OSStatus = i32;
@@ -82,6 +86,31 @@ unsafe extern "C" {
     fn UnregisterEventHotKey(in_hot_key: EventHotKeyRef) -> OSStatus;
 }
 
+pub(crate) const fn hotkey_id(action: GlobalShortcutAction) -> u32 {
+    match action {
+        GlobalShortcutAction::TranslateSelection => HOTKEY_ID_TRANSLATE_SELECTION,
+        GlobalShortcutAction::Translate => HOTKEY_ID_TRANSLATE,
+    }
+}
+
+pub(crate) const fn command_for_hotkey_id(id: u32) -> Option<Command> {
+    match id {
+        HOTKEY_ID_TRANSLATE_SELECTION => Some(Command::TranslateSelection),
+        HOTKEY_ID_TRANSLATE => Some(Command::Translate),
+        _ => None,
+    }
+}
+
+pub(crate) fn has_action_conflict(
+    bindings: &[(GlobalShortcutAction, Option<GlobalShortcut>)],
+    target: GlobalShortcutAction,
+    candidate: GlobalShortcut,
+) -> bool {
+    bindings
+        .iter()
+        .any(|&(action, bound)| action != target && bound == Some(candidate))
+}
+
 unsafe extern "C" fn hotkey_handler(
     _next_handler: EventHandlerCallRef,
     event: EventRef,
@@ -99,23 +128,26 @@ unsafe extern "C" fn hotkey_handler(
             (&raw mut hot_key_id).cast::<c_void>(),
         )
     };
-    if status != 0 || hot_key_id.signature != HOTKEY_SIGNATURE || hot_key_id.id != HOTKEY_ID {
+    if status != 0 || hot_key_id.signature != HOTKEY_SIGNATURE {
         return EVENT_NOT_HANDLED_ERR;
     }
+    let Some(command) = command_for_hotkey_id(hot_key_id.id) else {
+        return EVENT_NOT_HANDLED_ERR;
+    };
     if !user_data.is_null() {
         // SAFETY: `user_data` points to the `Sender<Command>` kept alive in `HotKeyState`
         // until `RemoveEventHandler` completes.
         let sender = unsafe { &*(user_data as *const Sender<Command>) };
-        let _ = sender.try_send(Command::TranslateSelection);
+        let _ = sender.try_send(command);
     }
     0
 }
 
 struct HotKeyState {
     handler_ref: Option<EventHandlerRef>,
-    hotkey_ref: Option<EventHotKeyRef>,
+    hotkey_refs: HashMap<GlobalShortcutAction, EventHotKeyRef>,
     sender_ptr: Option<*mut Sender<Command>>,
-    desired: Option<GlobalShortcut>,
+    desired: HashMap<GlobalShortcutAction, GlobalShortcut>,
     paused: bool,
 }
 
@@ -124,8 +156,8 @@ struct HotKeyState {
 unsafe impl Send for HotKeyState {}
 
 impl HotKeyState {
-    fn unregister_active(&mut self) {
-        if let Some(hotkey_ref) = self.hotkey_ref.take() {
+    fn unregister_action(&mut self, action: GlobalShortcutAction) {
+        if let Some(hotkey_ref) = self.hotkey_refs.remove(&action) {
             // SAFETY: `hotkey_ref` was returned by `RegisterEventHotKey` and has not been unregistered.
             unsafe {
                 UnregisterEventHotKey(hotkey_ref);
@@ -133,12 +165,18 @@ impl HotKeyState {
         }
     }
 
-    fn register_active(&mut self, shortcut: GlobalShortcut) -> Result<()> {
-        self.unregister_active();
+    fn unregister_all(&mut self) {
+        for action in GlobalShortcutAction::ALL {
+            self.unregister_action(action);
+        }
+    }
+
+    fn register_action(&mut self, action: GlobalShortcutAction, shortcut: GlobalShortcut) -> Result<()> {
+        self.unregister_action(action);
         let mut hotkey_ref: EventHotKeyRef = ptr::null_mut();
         let id = EventHotKeyID {
             signature: HOTKEY_SIGNATURE,
-            id: HOTKEY_ID,
+            id: hotkey_id(action),
         };
         // SAFETY: `GetApplicationEventTarget()` returns the process's Carbon application target;
         // `out_ref` is a valid stack pointer.
@@ -157,8 +195,21 @@ impl HotKeyState {
                 "macOS could not register the global shortcut (OSStatus {status}). It may already be in use."
             );
         }
-        self.hotkey_ref = Some(hotkey_ref);
+        self.hotkey_refs.insert(action, hotkey_ref);
         Ok(())
+    }
+
+    fn current_bindings(&self) -> [(GlobalShortcutAction, Option<GlobalShortcut>); 2] {
+        [
+            (
+                GlobalShortcutAction::TranslateSelection,
+                self.desired.get(&GlobalShortcutAction::TranslateSelection).copied(),
+            ),
+            (
+                GlobalShortcutAction::Translate,
+                self.desired.get(&GlobalShortcutAction::Translate).copied(),
+            ),
+        ]
     }
 
     fn install_handler(&mut self, sender: Sender<Command>) -> Result<()> {
@@ -196,7 +247,7 @@ impl HotKeyState {
     }
 
     fn shutdown(&mut self) {
-        self.unregister_active();
+        self.unregister_all();
         if let Some(handler_ref) = self.handler_ref.take() {
             // SAFETY: `handler_ref` was returned by `InstallEventHandler`.
             unsafe {
@@ -221,22 +272,34 @@ impl MacosShortcutHost {
         Arc::new(Self {
             state: Mutex::new(HotKeyState {
                 handler_ref: None,
-                hotkey_ref: None,
+                hotkey_refs: HashMap::new(),
                 sender_ptr: None,
-                desired: None,
+                desired: HashMap::new(),
                 paused: false,
             }),
         })
     }
 
-    pub fn install(&self, sender: Sender<Command>, initial: Option<GlobalShortcut>) -> Result<()> {
+    pub fn install(
+        &self,
+        sender: Sender<Command>,
+        initial: &[(GlobalShortcutAction, Option<GlobalShortcut>)],
+    ) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         state.install_handler(sender)?;
-        state.desired = initial;
-        if let Some(shortcut) = initial
-            && !state.paused
-        {
-            state.register_active(shortcut)?;
+        for &(action, shortcut) in initial {
+            if let Some(shortcut) = shortcut {
+                if has_action_conflict(&state.current_bindings(), action, shortcut) {
+                    eprintln!("Skipping duplicate global shortcut for {action:?}.");
+                    continue;
+                }
+                state.desired.insert(action, shortcut);
+                if !state.paused
+                    && let Err(error) = state.register_action(action, shortcut)
+                {
+                    eprintln!("Could not register global shortcut for {action:?}. {error:#}");
+                }
+            }
         }
         Ok(())
     }
@@ -252,26 +315,47 @@ impl GlobalShortcutHost for MacosShortcutHost {
         true
     }
 
-    fn set_translate_selection(&self, shortcut: Option<GlobalShortcut>) -> Result<()> {
+    fn set_shortcut(
+        &self,
+        action: GlobalShortcutAction,
+        shortcut: Option<GlobalShortcut>,
+    ) -> Result<()> {
         let mut state = self.state.lock().unwrap();
-        let previous = state.desired;
-        state.desired = shortcut;
+        if let Some(candidate) = shortcut
+            && has_action_conflict(&state.current_bindings(), action, candidate)
+        {
+            bail!("This shortcut is already assigned to another Altumflow action.");
+        }
+        let previous = state.desired.get(&action).copied();
+        match shortcut {
+            Some(shortcut) => {
+                state.desired.insert(action, shortcut);
+            }
+            None => {
+                state.desired.remove(&action);
+            }
+        }
         if state.paused {
             return Ok(());
         }
         match shortcut {
             Some(shortcut) => {
-                if let Err(error) = state.register_active(shortcut) {
-                    state.desired = previous;
-                    if let Some(previous) = previous {
-                        let _ = state.register_active(previous);
+                if let Err(error) = state.register_action(action, shortcut) {
+                    match previous {
+                        Some(previous) => {
+                            state.desired.insert(action, previous);
+                            let _ = state.register_action(action, previous);
+                        }
+                        None => {
+                            state.desired.remove(&action);
+                        }
                     }
                     return Err(error);
                 }
                 Ok(())
             }
             None => {
-                state.unregister_active();
+                state.unregister_action(action);
                 Ok(())
             }
         }
@@ -284,9 +368,12 @@ impl GlobalShortcutHost for MacosShortcutHost {
         }
         state.paused = paused;
         if paused {
-            state.unregister_active();
-        } else if let Some(shortcut) = state.desired {
-            let _ = state.register_active(shortcut);
+            state.unregister_all();
+        } else {
+            let entries: Vec<_> = state.desired.iter().map(|(&a, &s)| (a, s)).collect();
+            for (action, shortcut) in entries {
+                let _ = state.register_action(action, shortcut);
+            }
         }
     }
 }
@@ -402,5 +489,43 @@ mod tests {
 
         let cmd_shift_s = GlobalShortcut::parse("cmd+shift+s").unwrap();
         assert_eq!(carbon_modifiers(cmd_shift_s.modifiers), 0x0100 | 0x0200);
+    }
+
+    #[test]
+    fn maps_hotkey_ids_to_commands_and_detects_cross_action_conflicts() {
+        use crate::desktop::shortcut::GlobalShortcutAction;
+
+        assert_eq!(
+            command_for_hotkey_id(hotkey_id(GlobalShortcutAction::TranslateSelection)),
+            Some(Command::TranslateSelection)
+        );
+        assert_eq!(
+            command_for_hotkey_id(hotkey_id(GlobalShortcutAction::Translate)),
+            Some(Command::Translate)
+        );
+        assert_eq!(command_for_hotkey_id(999), None);
+
+        let default = GlobalShortcut::default_macos();
+        let other = GlobalShortcut::parse("ctrl+alt+o").unwrap();
+        let existing = [
+            (GlobalShortcutAction::TranslateSelection, Some(default)),
+            (GlobalShortcutAction::Translate, None),
+        ];
+        assert!(has_action_conflict(
+            &existing,
+            GlobalShortcutAction::Translate,
+            default
+        ));
+        assert!(!has_action_conflict(
+            &existing,
+            GlobalShortcutAction::Translate,
+            other
+        ));
+        // Updating the same action with its own current shortcut is not a conflict.
+        assert!(!has_action_conflict(
+            &existing,
+            GlobalShortcutAction::TranslateSelection,
+            default
+        ));
     }
 }

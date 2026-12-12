@@ -18,9 +18,10 @@ Manual end-to-end verification for Altumflow on macOS (see [ADR 0009](adr/0009-m
 
 ## 3. Global shortcut and Settings recorder
 
-- [ ] Open `Settings → General` and confirm **Global shortcuts → Selection translation** defaults to `⌃ ⌥ T` (`Control+Option+T`).
+- [ ] Open `Settings → General` and confirm **Global shortcuts → Selection translation** defaults to `⌃ ⌥ T` (`Control+Option+T`) and **Open translation** defaults to unset.
 - [ ] Click the recorder pill, press `Esc` → cancels recording without closing Settings.
 - [ ] Click the recorder pill, press a new combo (e.g. `Control+Option+D`) → updates immediately, writes `macos.shortcuts.translate_selection` in `~/.config/altumflow/config.yml`, and persists after restart.
+- [ ] Record a separate shortcut for **Open translation** (e.g. `Control+Option+O`) → writes `macos.shortcuts.translate`, rejects duplicating the selection shortcut, and pressing it from another app opens the popup with an empty source field without reading the selection.
 - [ ] Click `×` to clear the shortcut → stops triggering and remains cleared after restart.
 - [ ] Click **Open configuration folder** → opens `~/.config/altumflow` in Finder.
 
