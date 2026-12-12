@@ -11,17 +11,11 @@ use super::{
     shortcut::{GlobalShortcut, GlobalShortcutHost},
 };
 
+mod selection;
 pub mod shortcut;
 pub mod tray;
 
-#[derive(Default)]
-pub struct Selection;
-
-impl Selection {
-    pub fn capture(&mut self) -> Result<Option<String>> {
-        bail!("Selection capture is not implemented on macOS yet.")
-    }
-}
+pub use selection::Selection;
 
 fn shared_shortcut_host() -> &'static Arc<shortcut::MacosShortcutHost> {
     static HOST: OnceLock<Arc<shortcut::MacosShortcutHost>> = OnceLock::new();

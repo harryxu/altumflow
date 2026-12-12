@@ -36,12 +36,17 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSImageRep",
     "NSMenu",
     "NSMenuItem",
+    "NSPasteboard",
+    "NSPasteboardItem",
     "NSRunningApplication",
     "NSStatusBar",
     "NSStatusBarButton",
     "NSStatusItem",
+    "NSWorkspace",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
+    "NSArray",
+    "NSData",
     "NSGeometry",
     "NSObject",
     "NSString",
