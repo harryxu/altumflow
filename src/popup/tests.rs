@@ -671,3 +671,43 @@ async fn macos_cmd_shortcuts_close_popup_and_open_settings(cx: &mut TestAppConte
     cx.run_until_parked();
     assert!(cx.update(|cx| settings.read(cx).window_is_open()));
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+async fn macos_popup_hides_top_right_close_button(cx: &mut TestAppContext) {
+    let (handle, _, _) =
+        open_popup_with(Some(Language::English), ConfigFile::default(), vec![], cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("pin").is_some());
+        assert!(window.try_find("settings").is_some());
+        assert!(window.try_find("close").is_none());
+    })
+    .unwrap();
+}
+
+#[test]
+fn resolves_saved_popup_origin_when_visible_and_centers_when_offscreen() {
+    use gpui::{Bounds, point, px, size};
+
+    let popup_size = size(px(520.), px(508.));
+    let displays = [Bounds::new(point(px(0.), px(0.)), size(px(1440.), px(900.)))];
+    let centered = Bounds::new(point(px(460.), px(196.)), popup_size);
+
+    assert_eq!(
+        super::resolve_popup_bounds(None, popup_size, &displays, centered),
+        centered
+    );
+
+    let visible = point(px(180.), px(120.));
+    assert_eq!(
+        super::resolve_popup_bounds(Some(visible), popup_size, &displays, centered),
+        Bounds::new(visible, popup_size)
+    );
+
+    let offscreen = point(px(2000.), px(120.));
+    assert_eq!(
+        super::resolve_popup_bounds(Some(offscreen), popup_size, &displays, centered),
+        centered
+    );
+}

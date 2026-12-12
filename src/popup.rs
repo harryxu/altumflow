@@ -6,8 +6,8 @@ mod tests;
 mod view;
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, KeyBinding, Pixels, SharedString, Size, Task,
-    Window, WindowBounds, WindowDecorations, WindowOptions, actions,
+    AnyWindowHandle, App, Bounds, Context, Entity, KeyBinding, Pixels, Point, SharedString, Size,
+    Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
     component::{
         IndexPath,
         input::{InputEvent, TextareaState},
@@ -44,6 +44,7 @@ actions!(
 
 #[derive(Clone)]
 pub struct PopupSession {
+    pub origin: Option<Point<Pixels>>,
     pub size: Size<Pixels>,
     pub source: Option<Language>,
     pub target: Language,
@@ -52,11 +53,26 @@ pub struct PopupSession {
 impl Default for PopupSession {
     fn default() -> Self {
         Self {
+            origin: None,
             size: size(px(520.), px(508.)),
             source: None,
             target: Language::Chinese,
         }
     }
+}
+
+pub(crate) fn resolve_popup_bounds(
+    saved_origin: Option<Point<Pixels>>,
+    popup_size: Size<Pixels>,
+    displays: &[Bounds<Pixels>],
+    centered: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let Some(origin) = saved_origin else {
+        return centered;
+    };
+    let candidate = Bounds::new(origin, popup_size);
+    let visible = displays.iter().any(|display| display.intersects(&candidate));
+    if visible { candidate } else { centered }
 }
 
 type LanguageSelect = SelectState<SearchableVec<SelectOption<Option<Language>>>>;
@@ -108,7 +124,15 @@ impl Popup {
         auto_dismiss: bool,
         cx: &mut App,
     ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Self>)>> {
-        let bounds = Bounds::centered(None, session.borrow().size, cx);
+        let popup_size = session.borrow().size;
+        let centered = Bounds::centered(None, popup_size, cx);
+        #[cfg(target_os = "macos")]
+        let bounds = {
+            let displays: Vec<_> = cx.displays().into_iter().map(|d| d.bounds()).collect();
+            resolve_popup_bounds(session.borrow().origin, popup_size, &displays, centered)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let bounds = centered;
         gpui::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -179,7 +203,12 @@ impl Popup {
                     cx.observe_window_bounds(window, move |_, window, _| {
                         let viewport = window.viewport_size();
                         let insets = window_paddings(window);
-                        session_for_bounds.borrow_mut().size = size(
+                        let mut session = session_for_bounds.borrow_mut();
+                        #[cfg(target_os = "macos")]
+                        {
+                            session.origin = Some(window.bounds().origin);
+                        }
+                        session.size = size(
                             viewport.width - insets.left - insets.right,
                             viewport.height - insets.top - insets.bottom,
                         );

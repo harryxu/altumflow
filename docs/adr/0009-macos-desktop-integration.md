@@ -18,7 +18,7 @@ macOS deliberately keeps `~/.config/altumflow` and `~/.local/share/altumflow` (r
 
 ## Translation popup and window conventions
 
-The translation popup mirrors [ADR 0001](0001-wayland-selection-and-activation.md): centered on first open, remembers size and position within the same resident session, auto-dismisses on focus loss, closes on `Esc` or `Cmd+W`, and focuses and replaces its contents when re-triggered. Pinning elevates the popup to a floating window level visible over active and full-screen Spaces. The floating popup hides native macOS traffic-light buttons in favor of Altumflow's compact header, while Settings keeps native traffic-lights. App shortcuts adapt to macOS conventions (`secondary-shift-c` / `Cmd+Shift+C` to copy translation, `Cmd+W` to close, `Cmd+,` to open Settings).
+The translation popup mirrors [ADR 0001](0001-wayland-selection-and-activation.md): centered on first open, remembers size and position within the same resident session, auto-dismisses on focus loss, closes on `Esc` or `Cmd+W`, and focuses and replaces its contents when re-triggered. Pinning elevates the popup to a floating window level visible over active and full-screen Spaces. Both the translation popup and Settings keep macOS native traffic-light buttons, and the macOS translation popup omits the redundant top-right close button. App shortcuts adapt to macOS conventions (`Cmd+Shift+C` to copy translation, `Cmd+W` to close, `Cmd+,` to open Settings).
 
 ## Considered Options
 

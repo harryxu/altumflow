@@ -467,15 +467,17 @@ impl Popup {
                         popup.open_settings(window, cx);
                     })),
             )
-            .child(
-                Button::new("close")
-                    .icon(IconName::Close)
-                    .ghost()
-                    .small()
-                    .accessibility_label("Close")
-                    .tooltip("Close")
-                    .on_click(|_, window, _| window.remove_window()),
-            )
+            .when(cfg!(not(target_os = "macos")), |toolbar| {
+                toolbar.child(
+                    Button::new("close")
+                        .icon(IconName::Close)
+                        .ghost()
+                        .small()
+                        .accessibility_label("Close")
+                        .tooltip("Close")
+                        .on_click(|_, window, _| window.remove_window()),
+                )
+            })
     }
 
     fn content(&self, cx: &Context<Self>) -> impl IntoElement + use<> {

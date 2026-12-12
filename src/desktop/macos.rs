@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use async_channel::Sender;
 
 use super::{
@@ -14,6 +14,7 @@ use super::{
 mod selection;
 pub mod shortcut;
 pub mod tray;
+mod window;
 
 pub use selection::Selection;
 
@@ -47,13 +48,13 @@ impl PopupHost for SystemPopupHost {
         false
     }
 
-    fn set_pinned(&self, _pinned: bool, _auto_dismiss: bool) -> Result<()> {
-        bail!("Pinning the translation popup is not implemented on macOS yet.")
+    fn set_pinned(&self, pinned: bool, _auto_dismiss: bool) -> Result<()> {
+        window::set_popup_pinned(pinned)
     }
 }
 
 pub fn focus_popup() -> bool {
-    false
+    window::focus_popup()
 }
 
 pub fn prepare_popup(_auto_dismiss: bool, _pinned: bool) -> Result<()> {
