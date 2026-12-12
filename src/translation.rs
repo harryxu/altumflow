@@ -12,6 +12,8 @@ pub(crate) mod google;
 mod http;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_dictionary;
+#[cfg(target_os = "macos")]
+pub(crate) mod macos_translation;
 pub mod workflow;
 
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;

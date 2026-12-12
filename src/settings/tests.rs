@@ -240,6 +240,8 @@ async fn provider_order_persists_and_normalizes_on_load(cx: &mut TestAppContext)
             ProviderId("freedict"),
             #[cfg(target_os = "macos")]
             ProviderId("macos_dictionary"),
+            #[cfg(target_os = "macos")]
+            ProviderId("macos_translation"),
         ]
     );
 
@@ -282,6 +284,8 @@ async fn provider_order_persists_and_normalizes_on_load(cx: &mut TestAppContext)
             ProviderId("freedict"),
             #[cfg(target_os = "macos")]
             ProviderId("macos_dictionary"),
+            #[cfg(target_os = "macos")]
+            ProviderId("macos_translation"),
         ]
     );
 
@@ -300,6 +304,8 @@ async fn move_provider_preserves_disabled_provider_relative_position(cx: &mut Te
             ProviderId("freedict"),
             #[cfg(target_os = "macos")]
             ProviderId("macos_dictionary"),
+            #[cfg(target_os = "macos")]
+            ProviderId("macos_translation"),
         ]
     );
 
@@ -325,6 +331,8 @@ async fn move_provider_preserves_disabled_provider_relative_position(cx: &mut Te
             ProviderId("freedict"),
             #[cfg(target_os = "macos")]
             ProviderId("macos_dictionary"),
+            #[cfg(target_os = "macos")]
+            ProviderId("macos_translation"),
         ]
     );
 }
@@ -735,6 +743,68 @@ async fn macos_dictionary_panel_toggles_backend_and_matches_search(cx: &mut Test
     assert!(cx.update(|cx| settings.read(cx).backend(id, cx).is_none()));
     assert_eq!(
         config.load()["translators"]["macos_dictionary"]["enabled"].as_bool(),
+        Some(false)
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+async fn macos_translation_panel_toggles_backend_matches_search_and_checks_packs(
+    cx: &mut TestAppContext,
+) {
+    use crate::translation::{Language, macos_translation::LanguagePackStatus};
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-settings-macos-trans-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+    let id = ProviderId("macos_translation");
+
+    let (handle, view, settings) = open_settings_with(
+        {
+            let config = config.clone();
+            move |cx| {
+                let providers = vec![macos_translation::provider_settings_with_checker(
+                    config.clone(),
+                    |src, dst| match (src, dst) {
+                        (Language::English, Language::Chinese) => LanguagePackStatus::Installed,
+                        _ => LanguagePackStatus::Supported,
+                    },
+                    cx,
+                )];
+                AppSettings::with_providers(config, providers, cx)
+            }
+        },
+        cx,
+    )
+    .await;
+
+    assert!(cx.update(|cx| settings.read(cx).provider_enabled(id, cx)));
+    assert!(cx.update(|cx| settings.read(cx).backend(id, cx).is_some()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    type_search(handle, &view, "translation framework", cx);
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find("provider-enabled-macos_translation").is_some());
+        assert!(window.try_find("macos-translation-open-settings").is_some());
+        assert!(window.try_find("macos-translation-refresh").is_some());
+        window.click("macos-translation-refresh", cx);
+        window.click("provider-enabled-macos_translation", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert!(!cx.update(|cx| settings.read(cx).provider_enabled(id, cx)));
+    assert!(cx.update(|cx| settings.read(cx).backend(id, cx).is_none()));
+    assert_eq!(
+        config.load()["translators"]["macos_translation"]["enabled"].as_bool(),
         Some(false)
     );
 

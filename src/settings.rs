@@ -5,6 +5,8 @@ mod general;
 mod google;
 #[cfg(target_os = "macos")]
 mod macos_dictionary;
+#[cfg(target_os = "macos")]
+mod macos_translation;
 pub(crate) mod preferences;
 
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
@@ -133,6 +135,8 @@ impl AppSettings {
         ];
         #[cfg(target_os = "macos")]
         providers.push(macos_dictionary::provider_settings(config.clone(), cx));
+        #[cfg(target_os = "macos")]
+        providers.push(macos_translation::provider_settings(config.clone(), cx));
         Self::with_providers(config, providers, cx)
     }
 

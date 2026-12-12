@@ -1,0 +1,78 @@
+use std::{env, path::PathBuf, process::Command};
+
+fn main() {
+    println!("cargo:rerun-if-changed=src/translation/macos_translation.swift");
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        Ok(other) => panic!("Unsupported macOS architecture for Swift bridge: {other}"),
+        Err(err) => panic!("CARGO_CFG_TARGET_ARCH not set: {err}"),
+    };
+    let deployment_target =
+        env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "13.0".to_owned());
+    let target_triple = format!("{arch}-apple-macos{deployment_target}");
+
+    let sdk_output = Command::new("xcrun")
+        .args(["--show-sdk-path"])
+        .output()
+        .expect("failed to invoke xcrun --show-sdk-path");
+    assert!(
+        sdk_output.status.success(),
+        "xcrun --show-sdk-path failed: {}",
+        String::from_utf8_lossy(&sdk_output.stderr)
+    );
+    let sdk_path = String::from_utf8(sdk_output.stdout)
+        .expect("SDK path is not valid UTF-8")
+        .trim()
+        .to_owned();
+
+    let module_cache = out_dir.join("swift-module-cache");
+    std::fs::create_dir_all(&module_cache).expect("failed to create Swift module cache directory");
+
+    let lib_path = out_dir.join("libmacos_translation_bridge.a");
+    let mut cmd = Command::new("swiftc");
+    cmd.args([
+        "-emit-library",
+        "-static",
+        "-parse-as-library",
+        "-module-name",
+        "MacosTranslationBridge",
+        "-target",
+        &target_triple,
+        "-sdk",
+        &sdk_path,
+        "-module-cache-path",
+        module_cache
+            .to_str()
+            .expect("module cache path is not UTF-8"),
+        "-o",
+        lib_path.to_str().expect("library path is not UTF-8"),
+        "src/translation/macos_translation.swift",
+    ]);
+    if env::var("PROFILE").as_deref() == Ok("release") {
+        cmd.arg("-O");
+    }
+
+    let status = cmd
+        .status()
+        .expect("failed to invoke swiftc to compile macOS Translation bridge");
+    assert!(
+        status.success(),
+        "swiftc failed while compiling src/translation/macos_translation.swift"
+    );
+
+    println!("cargo:rustc-link-search=native={}", out_dir.display());
+    println!("cargo:rustc-link-search=native={sdk_path}/usr/lib/swift");
+    println!("cargo:rustc-link-lib=static=macos_translation_bridge");
+    println!("cargo:rustc-link-lib=framework=Foundation");
+    println!("cargo:rustc-link-lib=framework=NaturalLanguage");
+    println!("cargo:rustc-link-arg=-Wl,-weak_framework,Translation");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+}
