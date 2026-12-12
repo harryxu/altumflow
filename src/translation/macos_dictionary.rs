@@ -1,4 +1,4 @@
-use std::{ffi::c_void, ptr};
+use std::{collections::HashMap, ffi::c_void, ptr};
 
 use super::{
     Language, ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
@@ -6,6 +6,8 @@ use super::{
 
 pub(crate) const MACOS_DICTIONARY_PROVIDER: MacosDictionaryProvider = MacosDictionaryProvider;
 pub(crate) const NO_ENTRY_ERROR: &str = "No entry found in macOS Dictionary.";
+pub(crate) const UNSUPPORTED_PAIR_ERROR: &str =
+    "No matching macOS Dictionary is available for this language pair.";
 
 const TRIM_CHARS: &[char] = &[
     ' ', '\t', '\n', '\r', '.', ',', '!', '?', ';', ':', '\'', '"', '(', ')', '[', ']', '{', '}',
@@ -16,6 +18,7 @@ const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;
+type CFSetRef = *const c_void;
 type CFAllocatorRef = *const c_void;
 type DCSDictionaryRef = *const c_void;
 
@@ -29,6 +32,8 @@ struct CFRange {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(cf: CFTypeRef);
+    fn CFSetGetCount(the_set: CFSetRef) -> isize;
+    fn CFSetGetValues(the_set: CFSetRef, values: *mut *const c_void);
     fn CFStringCreateWithBytes(
         alloc: CFAllocatorRef,
         bytes: *const u8,
@@ -48,6 +53,8 @@ unsafe extern "C" {
 
 #[link(name = "CoreServices", kind = "framework")]
 unsafe extern "C" {
+    fn DCSCopyAvailableDictionaries() -> CFSetRef;
+    fn DCSDictionaryGetIdentifier(dictionary: DCSDictionaryRef) -> CFStringRef;
     fn DCSCopyTextDefinition(
         dictionary: DCSDictionaryRef,
         text_string: CFStringRef,
@@ -71,7 +78,7 @@ impl TranslationProvider for MacosDictionaryProvider {
     }
 }
 
-type LookupFn = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+type LookupFn = Box<dyn Fn(&str, &[&str]) -> Option<String> + Send + Sync>;
 
 pub(crate) struct MacosDictionaryBackend {
     lookup: LookupFn,
@@ -86,7 +93,7 @@ impl MacosDictionaryBackend {
 
     #[cfg(test)]
     pub(crate) fn with_lookup(
-        lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+        lookup: impl Fn(&str, &[&str]) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         Self {
             lookup: Box::new(lookup),
@@ -98,15 +105,20 @@ impl TranslationBackend for MacosDictionaryBackend {
     fn translate(
         &self,
         source: &str,
-        _source_language: Option<Language>,
-        _target: Language,
+        source_language: Option<Language>,
+        target: Language,
     ) -> Result<Translation, TranslationError> {
         let cleaned = source.trim_matches(TRIM_CHARS);
         if cleaned.is_empty() {
             return Err(TranslationError::Runtime(NO_ENTRY_ERROR));
         }
 
-        let Some(definition) = (self.lookup)(cleaned) else {
+        let dictionary_ids = dictionary_ids_for_pair(source_language, target, cleaned);
+        if dictionary_ids.is_empty() {
+            return Err(TranslationError::Runtime(UNSUPPORTED_PAIR_ERROR));
+        }
+
+        let Some(definition) = (self.lookup)(cleaned, &dictionary_ids) else {
             return Err(TranslationError::Runtime(NO_ENTRY_ERROR));
         };
         let trimmed = definition.trim();
@@ -120,13 +132,124 @@ impl TranslationBackend for MacosDictionaryBackend {
     }
 }
 
-pub(crate) fn lookup_system_dictionary(word: &str) -> Option<String> {
-    if word.is_empty() {
+pub(crate) fn dictionary_ids_for_pair(
+    source_language: Option<Language>,
+    target: Language,
+    text: &str,
+) -> Vec<&'static str> {
+    if let Some(source) = source_language {
+        return ids_for_explicit_pair(source, target).to_vec();
+    }
+
+    let mut ids = Vec::new();
+    for candidate in infer_source_languages(text, target) {
+        for &id in ids_for_explicit_pair(candidate, target) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+fn ids_for_explicit_pair(source: Language, target: Language) -> &'static [&'static str] {
+    use Language::*;
+    match (source, target) {
+        (Chinese, English) | (English, Chinese) => &[
+            "com.apple.dictionary.zh_CN-en.OCD",
+            "com.apple.dictionary.zh_TW-en.DrEye",
+            "com.apple.dictionary.zh_HK-en.idioms.cp",
+        ],
+        (Chinese, Japanese) | (Japanese, Chinese) => &["com.apple.dictionary.zhs-ja.Crown"],
+        (Japanese, English) | (English, Japanese) => &["com.apple.dictionary.ja-en.WISDOM"],
+        (Korean, English) | (English, Korean) => &["com.apple.dictionary.ko-en.NewAce"],
+        (French, English) | (English, French) => &["com.apple.dictionary.OxfordFrench"],
+        (German, English) | (English, German) => &["com.apple.dictionary.OxfordGerman"],
+        (French, German) | (German, French) => &["com.apple.dictionary.fr-de.oup"],
+        (English, English) => &[
+            "com.apple.dictionary.NOAD",
+            "com.apple.dictionary.ODE",
+            "com.apple.dictionary.AppleDictionary",
+        ],
+        (Chinese, Chinese) => &[
+            "com.apple.dictionary.zh_CN.SDCC",
+            "com.apple.dictionary.zh_CN.idioms",
+            "com.apple.dictionary.zh_TW.wn",
+            "com.apple.dictionary.zh_HK.common",
+        ],
+        (Japanese, Japanese) => &["com.apple.dictionary.ja.Daijirin"],
+        (Korean, Korean) => &["com.apple.dictionary.ko.NewAce"],
+        (French, French) => &["com.apple.dictionary.fr.Multi"],
+        (German, German) => &["com.apple.dictionary.de.DDDSI"],
+        _ => &[],
+    }
+}
+
+fn infer_source_languages(text: &str, target: Language) -> Vec<Language> {
+    let mut has_hangul = false;
+    let mut has_kana = false;
+    let mut has_han = false;
+    let mut has_latin = false;
+
+    for ch in text.chars() {
+        match ch {
+            '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' => {
+                has_hangul = true;
+            }
+            '\u{3040}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}' => {
+                has_kana = true;
+            }
+            '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}' => {
+                has_han = true;
+            }
+            c if c.is_ascii_alphabetic() || ('\u{00C0}'..='\u{024F}').contains(&c) => {
+                has_latin = true;
+            }
+            _ => {}
+        }
+    }
+
+    let mut candidates = Vec::new();
+    if has_hangul {
+        candidates.push(Language::Korean);
+    }
+    if has_kana {
+        candidates.push(Language::Japanese);
+    }
+    if has_han {
+        if target != Language::Chinese {
+            candidates.push(Language::Chinese);
+        }
+        if target != Language::Japanese {
+            candidates.push(Language::Japanese);
+        }
+        if candidates.is_empty() {
+            candidates.push(Language::Chinese);
+        }
+    }
+    if has_latin {
+        for lang in [Language::English, Language::French, Language::German] {
+            if lang != target {
+                candidates.push(lang);
+            }
+        }
+        if candidates.is_empty() {
+            candidates.push(Language::English);
+        }
+    }
+    if candidates.is_empty() {
+        candidates.push(target);
+    }
+    candidates
+}
+
+pub(crate) fn lookup_system_dictionary(word: &str, ids: &[&str]) -> Option<String> {
+    if word.is_empty() || ids.is_empty() {
         return None;
     }
-    // SAFETY: Creates a valid UTF-8 `CFStringRef`, passes its exact UTF-16 `CFRange` to
-    // `DCSCopyTextDefinition(NULL, ...)` (default active system dictionaries), extracts
-    // the resulting definition as UTF-8, and releases both CoreFoundation objects.
+    // SAFETY: Enumerates available macOS system dictionaries via `DCSCopyAvailableDictionaries`,
+    // matches them by identifier in priority order, queries `DCSCopyTextDefinition` with the
+    // exact UTF-16 `CFRange`, and releases all owned CoreFoundation objects.
     unsafe {
         let cf_text = CFStringCreateWithBytes(
             ptr::null(),
@@ -142,13 +265,46 @@ pub(crate) fn lookup_system_dictionary(word: &str) -> Option<String> {
             location: 0,
             length: CFStringGetLength(cf_text),
         };
-        let cf_def = DCSCopyTextDefinition(ptr::null(), cf_text, range);
-        CFRelease(cf_text);
-        if cf_def.is_null() {
-            return None;
+
+        let available = DCSCopyAvailableDictionaries();
+        let mut result = None;
+        if !available.is_null() {
+            let count = CFSetGetCount(available).max(0) as usize;
+            let mut values = vec![ptr::null::<c_void>(); count];
+            if count > 0 {
+                CFSetGetValues(available, values.as_mut_ptr());
+            }
+            let mut by_id: HashMap<String, DCSDictionaryRef> = HashMap::with_capacity(count);
+            for dict in values {
+                if dict.is_null() {
+                    continue;
+                }
+                let id_ref = DCSDictionaryGetIdentifier(dict);
+                if !id_ref.is_null()
+                    && let Some(id) = cf_string_to_rust(id_ref)
+                {
+                    by_id.insert(id, dict);
+                }
+            }
+            for &id in ids {
+                let Some(&dict) = by_id.get(id) else {
+                    continue;
+                };
+                let cf_def = DCSCopyTextDefinition(dict, cf_text, range);
+                if cf_def.is_null() {
+                    continue;
+                }
+                let text = cf_string_to_rust(cf_def);
+                CFRelease(cf_def);
+                if text.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                    result = text;
+                    break;
+                }
+            }
+            CFRelease(available);
         }
-        let result = cf_string_to_rust(cf_def);
-        CFRelease(cf_def);
+
+        CFRelease(cf_text);
         result
     }
 }
@@ -191,10 +347,13 @@ mod tests {
 
     #[test]
     fn trims_punctuation_and_returns_lookup_definition_or_not_found() {
-        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = Arc::new(Mutex::new(Vec::<(String, Vec<String>)>::new()));
         let seen_clone = seen.clone();
-        let backend = MacosDictionaryBackend::with_lookup(move |word| {
-            seen_clone.lock().unwrap().push(word.to_owned());
+        let backend = MacosDictionaryBackend::with_lookup(move |word, ids| {
+            seen_clone.lock().unwrap().push((
+                word.to_owned(),
+                ids.iter().map(|s| (*s).to_owned()).collect(),
+            ));
             match word {
                 "hello" => Some("  hello | həˈləʊ | exclamation used as a greeting  ".into()),
                 "blank" => Some("   \n\t ".into()),
@@ -209,7 +368,14 @@ mod tests {
             result.text,
             "hello | həˈləʊ | exclamation used as a greeting"
         );
-        assert_eq!(*seen.lock().unwrap(), vec!["hello"]);
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "hello");
+        assert_eq!(
+            calls[0].1.first().map(String::as_str),
+            Some("com.apple.dictionary.zh_CN-en.OCD")
+        );
+        drop(calls);
 
         assert_eq!(
             backend.translate("   ...  ", None, Language::Chinese).err(),
@@ -225,13 +391,43 @@ mod tests {
                 .err(),
             Some(TranslationError::Runtime(NO_ENTRY_ERROR))
         );
+        assert_eq!(
+            backend
+                .translate("中文", Some(Language::Chinese), Language::German)
+                .err(),
+            Some(TranslationError::Runtime(UNSUPPORTED_PAIR_ERROR))
+        );
+    }
+
+    #[test]
+    fn selects_bilingual_dictionaries_for_language_pair_and_skips_monolingual() {
+        let zh_to_en = dictionary_ids_for_pair(Some(Language::Chinese), Language::English, "中文");
+        assert_eq!(
+            zh_to_en.first().copied(),
+            Some("com.apple.dictionary.zh_CN-en.OCD")
+        );
+        assert!(!zh_to_en.contains(&"com.apple.dictionary.zh_CN.SDCC"));
+
+        let auto_zh_to_en = dictionary_ids_for_pair(None, Language::English, "中文");
+        assert_eq!(
+            auto_zh_to_en.first().copied(),
+            Some("com.apple.dictionary.zh_CN-en.OCD")
+        );
+        assert!(!auto_zh_to_en.contains(&"com.apple.dictionary.zh_CN.SDCC"));
+
+        let zh_to_ja = dictionary_ids_for_pair(Some(Language::Chinese), Language::Japanese, "中文");
+        assert_eq!(zh_to_ja, vec!["com.apple.dictionary.zhs-ja.Crown"]);
+
+        let unsupported = dictionary_ids_for_pair(Some(Language::Chinese), Language::German, "中文");
+        assert!(unsupported.is_empty());
     }
 
     #[test]
     fn system_lookup_handles_ascii_and_multibyte_terms_safely() {
-        // Exercises the real CoreServices `DCSCopyTextDefinition` FFI path with both
-        // ASCII and multi-byte UTF-16 surrogate pairs without crashing.
-        let _ = lookup_system_dictionary("apple");
-        let _ = lookup_system_dictionary("中文😀");
+        // Exercises the real CoreServices `DCSCopyAvailableDictionaries` + `DCSCopyTextDefinition`
+        // FFI path with both ASCII and multi-byte UTF-16 surrogate pairs without crashing.
+        let ids = dictionary_ids_for_pair(Some(Language::Chinese), Language::English, "中文");
+        let _ = lookup_system_dictionary("apple", &ids);
+        let _ = lookup_system_dictionary("中文😀", &ids);
     }
 }

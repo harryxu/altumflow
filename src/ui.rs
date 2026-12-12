@@ -5,7 +5,7 @@ use std::{
 };
 
 use gpui::{
-    AssetSource, Context, FontWeight, Image, ImageFormat, MouseButton, Pixels, Result,
+    App, AssetSource, Context, FontWeight, Image, ImageFormat, MouseButton, Pixels, Result,
     SharedString, Window,
     assets::{Assets, IconName as AssetIconName, icon_assets},
     component::{ActiveTheme, Icon, Theme, ThemeMode, searchable_list::SearchableListItem},
@@ -38,8 +38,12 @@ impl AssetSource for AppAssets {
 }
 
 /// Renders the provider's icon in full color, or the default Lucide earth icon
-/// when the provider has no custom icon.
-pub fn provider_icon(provider: &dyn TranslationProvider, size: Pixels) -> impl IntoElement {
+/// in the muted foreground color when the provider has no custom icon.
+pub fn provider_icon(
+    provider: &dyn TranslationProvider,
+    size: Pixels,
+    cx: &App,
+) -> impl IntoElement {
     // Built once per provider id so image caching sees a stable source across renders.
     static ICONS: LazyLock<Mutex<HashMap<ProviderId, Option<Arc<Image>>>>> =
         LazyLock::new(Mutex::default);
@@ -59,6 +63,7 @@ pub fn provider_icon(provider: &dyn TranslationProvider, size: Pixels) -> impl I
         Some(image) => img(image).size(size).flex_shrink_0().into_any_element(),
         None => Icon::new(AssetIconName::Earth)
             .size(size)
+            .text_color(cx.theme().muted_foreground)
             .flex_shrink_0()
             .into_any_element(),
     }
@@ -69,12 +74,13 @@ pub fn provider_title(
     provider: &dyn TranslationProvider,
     icon_size: Pixels,
     name: impl IntoElement,
+    cx: &App,
 ) -> impl IntoElement {
     div()
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(provider_icon(provider, icon_size))
+        .child(provider_icon(provider, icon_size, cx))
         .child(name)
 }
 

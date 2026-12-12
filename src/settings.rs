@@ -603,7 +603,7 @@ impl Render for SettingsWindow {
                     Section::Provider(id) => match self.find_provider(id) {
                         Some((entry, _)) => {
                             let provider = entry.provider();
-                            provider_title(provider, px(24.), heading(provider.name()))
+                            provider_title(provider, px(24.), heading(provider.name()), cx)
                                 .into_any_element()
                         }
                         None => div().into_any_element(),

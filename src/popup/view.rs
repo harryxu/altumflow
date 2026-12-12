@@ -41,7 +41,9 @@ impl Render for DraggedProviderPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let title = match self.settings.read(cx).provider(self.provider) {
-            Some(provider) => provider_title(provider, px(16.), provider.name()).into_any_element(),
+            Some(provider) => {
+                provider_title(provider, px(16.), provider.name(), cx).into_any_element()
+            }
             None => div().into_any_element(),
         };
         div()
@@ -91,7 +93,7 @@ impl Popup {
         let (provider_name, provider_header) = match settings.provider(id) {
             Some(provider) => (
                 provider.name(),
-                provider_title(provider, px(16.), provider.name()).into_any_element(),
+                provider_title(provider, px(16.), provider.name(), cx).into_any_element(),
             ),
             None => ("", div().into_any_element()),
         };
