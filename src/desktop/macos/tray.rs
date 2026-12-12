@@ -4,11 +4,12 @@ use anyhow::{Context as _, Result};
 use async_channel::Sender;
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
-    rc::Retained, sel,
+    rc::Retained, runtime::AnyObject, sel,
 };
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBitmapImageRep, NSCalibratedRGBColorSpace,
-    NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSStatusBar,
+    NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSSize, NSObject, NSString};
 
@@ -82,6 +83,27 @@ pub(crate) fn dispatch_menu_tag(tag: isize, commands: &Sender<Command>) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StatusClickAction {
+    OpenTranslation,
+    ShowMenu,
+}
+
+pub(crate) fn status_click_action(
+    event_type: NSEventType,
+    modifiers: NSEventModifierFlags,
+) -> StatusClickAction {
+    if matches!(
+        event_type,
+        NSEventType::RightMouseUp | NSEventType::RightMouseDown
+    ) || modifiers.contains(NSEventModifierFlags::Control)
+    {
+        StatusClickAction::ShowMenu
+    } else {
+        StatusClickAction::OpenTranslation
+    }
+}
+
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -89,6 +111,30 @@ define_class!(
     struct TrayMenuTarget;
 
     impl TrayMenuTarget {
+        #[unsafe(method(statusItemClicked:))]
+        fn status_item_clicked(&self, _sender: Option<&AnyObject>) {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let action = NSApplication::sharedApplication(mtm)
+                .currentEvent()
+                .map(|event| status_click_action(event.r#type(), event.modifierFlags()))
+                .unwrap_or(StatusClickAction::OpenTranslation);
+            match action {
+                StatusClickAction::OpenTranslation => {
+                    let _ = self.ivars().try_send(Command::Translate);
+                }
+                StatusClickAction::ShowMenu => {
+                    TRAY_STATE.with(|slot| {
+                        if let Some(state) = slot.borrow().as_ref() {
+                            #[allow(deprecated)]
+                            state.status_item.popUpStatusItemMenu(&state.menu);
+                        }
+                    });
+                }
+            }
+        }
+
         #[unsafe(method(menuItemClicked:))]
         fn menu_item_clicked(&self, sender: &NSMenuItem) {
             dispatch_menu_tag(sender.tag(), self.ivars());
@@ -106,7 +152,7 @@ impl TrayMenuTarget {
 
 struct TrayState {
     status_item: Retained<NSStatusItem>,
-    _menu: Retained<NSMenu>,
+    menu: Retained<NSMenu>,
     _target: Retained<TrayMenuTarget>,
 }
 
@@ -122,15 +168,22 @@ pub fn start(commands: Sender<Command>) -> Result<()> {
 
     let status_bar = NSStatusBar::systemStatusBar();
     let status_item = status_bar.statusItemWithLength(NSVariableStatusItemLength);
+    let target = TrayMenuTarget::new(commands, mtm);
 
     if let Some(button) = status_item.button(mtm) {
         let image = build_template_image(&decode_template_icon(TEMPLATE_ICON_ARGB))?;
         button.setImage(Some(&image));
         let title = NSString::from_str("Altumflow");
         button.setToolTip(Some(&title));
+        button.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
+        // SAFETY: `target` is retained in `TrayState` for the lifetime of `status_item`,
+        // and `statusItemClicked:` matches `TrayMenuTarget::status_item_clicked`.
+        unsafe {
+            button.setTarget(Some(&target));
+            button.setAction(Some(sel!(statusItemClicked:)));
+        }
     }
 
-    let target = TrayMenuTarget::new(commands, mtm);
     let menu = NSMenu::new(mtm);
     for (index, item) in MENU_ITEMS.iter().enumerate() {
         if index == MENU_ITEMS.len() - 1 {
@@ -154,12 +207,11 @@ pub fn start(commands: Sender<Command>) -> Result<()> {
         }
         menu.addItem(&menu_item);
     }
-    status_item.setMenu(Some(&menu));
 
     TRAY_STATE.with(|slot| {
         *slot.borrow_mut() = Some(TrayState {
             status_item,
-            _menu: menu,
+            menu,
             _target: target,
         });
     });
@@ -259,5 +311,27 @@ mod tests {
         assert_eq!(command_for_tag(999), None);
         dispatch_menu_tag(999, &sender);
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn left_click_opens_translation_and_right_or_ctrl_click_shows_menu() {
+        use objc2_app_kit::{NSEventModifierFlags, NSEventType};
+
+        assert_eq!(
+            status_click_action(NSEventType::LeftMouseUp, NSEventModifierFlags::empty()),
+            StatusClickAction::OpenTranslation
+        );
+        assert_eq!(
+            status_click_action(NSEventType::RightMouseUp, NSEventModifierFlags::empty()),
+            StatusClickAction::ShowMenu
+        );
+        assert_eq!(
+            status_click_action(NSEventType::RightMouseDown, NSEventModifierFlags::empty()),
+            StatusClickAction::ShowMenu
+        );
+        assert_eq!(
+            status_click_action(NSEventType::LeftMouseUp, NSEventModifierFlags::Control),
+            StatusClickAction::ShowMenu
+        );
     }
 }
