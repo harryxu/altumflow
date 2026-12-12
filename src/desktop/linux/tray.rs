@@ -7,16 +7,17 @@ use anyhow::Result;
 use async_channel::Sender;
 use ksni::{Icon, MenuItem, Tray, TrayMethods as _, menu::StandardItem};
 
-use super::{APP_ID, Command, is_hyprland, is_omarchy};
+use crate::desktop::{APP_ID, Command};
+use super::{is_hyprland, is_omarchy};
 
 const SYMBOLIC_ICON_NAME: &str = "altumflow-symbolic";
-const SYMBOLIC_ICON: &[u8] = include_bytes!("../../assets/tray-icon-src.svg");
+const SYMBOLIC_ICON: &[u8] = include_bytes!("../../../assets/tray-icon-src.svg");
 const SMALL_ICON_BYTES: usize = 16 * 16 * 4;
 const ICON_BYTES: usize = SMALL_ICON_BYTES + 32 * 32 * 4;
 
 // Rasterized from assets/tray-icon.svg. The asset contains the 16px and 32px
 // images in order, with one unpremultiplied ARGB pixel per four bytes.
-const ICON: &[u8; ICON_BYTES] = include_bytes!("../../assets/tray-icon.argb");
+const ICON: &[u8; ICON_BYTES] = include_bytes!("../../../assets/tray-icon.argb");
 
 struct AltumflowTray {
     commands: Sender<Command>,
@@ -148,7 +149,7 @@ mod tests {
         assert_eq!(
             fs::read(data_home.join("icons/hicolor/scalable/status/altumflow-symbolic.svg"))
                 .unwrap(),
-            include_bytes!("../../assets/tray-icon-src.svg")
+            include_bytes!("../../../assets/tray-icon-src.svg")
         );
         fs::remove_dir_all(data_home).unwrap();
     }

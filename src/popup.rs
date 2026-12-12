@@ -33,7 +33,13 @@ use reorder::ProviderDragState;
 
 actions!(
     popup,
-    [ClosePopup, CopyTranslation, FocusNext, FocusPrevious]
+    [
+        ClosePopup,
+        CopyTranslation,
+        FocusNext,
+        FocusPrevious,
+        OpenPopupSettings
+    ]
 );
 
 #[derive(Clone)]
@@ -75,11 +81,21 @@ pub struct Popup {
 
 impl Popup {
     pub fn bind_keys(cx: &mut App) {
+        #[cfg(target_os = "macos")]
+        const COPY_TRANSLATION_KEY: &str = "cmd-shift-c";
+        #[cfg(not(target_os = "macos"))]
+        const COPY_TRANSLATION_KEY: &str = "ctrl-shift-c";
+
         cx.bind_keys([
             KeyBinding::new("escape", ClosePopup, Some("TranslationPopup")),
-            KeyBinding::new("ctrl-shift-c", CopyTranslation, Some("TranslationPopup")),
+            KeyBinding::new(COPY_TRANSLATION_KEY, CopyTranslation, Some("TranslationPopup")),
             KeyBinding::new("tab", FocusNext, Some("TranslationPopup")),
             KeyBinding::new("shift-tab", FocusPrevious, Some("TranslationPopup")),
+        ]);
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([
+            KeyBinding::new("cmd-w", ClosePopup, Some("TranslationPopup")),
+            KeyBinding::new("cmd-,", OpenPopupSettings, Some("TranslationPopup")),
         ]);
     }
 

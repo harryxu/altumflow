@@ -24,7 +24,7 @@ use crate::{
     ui::provider_title,
 };
 
-use super::{ClosePopup, CopyTranslation, FocusNext, FocusPrevious, Popup};
+use super::{ClosePopup, CopyTranslation, FocusNext, FocusPrevious, OpenPopupSettings, Popup};
 
 #[derive(Clone, Copy)]
 struct DraggedProvider {
@@ -489,6 +489,9 @@ impl Popup {
             .line_height(px(22.))
             .key_context("TranslationPopup")
             .on_action(|_: &ClosePopup, window, _| window.remove_window())
+            .on_action(cx.listener(|popup, _: &OpenPopupSettings, window, cx| {
+                popup.open_settings(window, cx);
+            }))
             .on_action(cx.listener(|popup, _: &CopyTranslation, _, cx| {
                 let settings = popup.settings.read(cx);
                 let expanded_order = settings

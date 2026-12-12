@@ -36,7 +36,10 @@ use preferences::ConfigFile;
 
 const SETTINGS_ID: &str = "io.github.harryxu.Altumflow.Settings";
 
-actions!(settings, [CloseSettings, NextControl, PreviousControl]);
+actions!(
+    settings,
+    [CloseSettings, CloseSettingsWindow, NextControl, PreviousControl]
+);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -44,6 +47,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", NextControl, Some("Settings")),
         KeyBinding::new("shift-tab", PreviousControl, Some("Settings")),
     ]);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-w", CloseSettingsWindow, Some("Settings"))]);
 }
 
 #[derive(Default)]
@@ -614,6 +619,7 @@ impl Render for SettingsWindow {
             .flex_col()
             .text_size(px(14.))
             .line_height(px(21.))
+            .on_action(|_: &CloseSettingsWindow, window, _| window.remove_window())
             .on_action(cx.listener(|view, _: &CloseSettings, window, cx| {
                 if !view.search_input.read(cx).value().is_empty() {
                     view.search_input

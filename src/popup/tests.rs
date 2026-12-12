@@ -509,7 +509,10 @@ async fn drag_reorders_providers_persists_and_preserves_translations(cx: &mut Te
         assert!(settings.read(cx).provider_expanded(stub_a));
         assert!(settings.read(cx).provider_expanded(stub_c));
 
-        // Ctrl+Shift+C copies the newly first provider's translation.
+        // Copy shortcut copies the newly first provider's translation.
+        #[cfg(target_os = "macos")]
+        window.press("cmd-shift-c", cx);
+        #[cfg(not(target_os = "macos"))]
         window.press("ctrl-shift-c", cx);
     })
     .unwrap();
@@ -643,4 +646,28 @@ async fn language_select_filters_options_by_search_query(cx: &mut TestAppContext
         assert_languages(window, "English", "Japanese");
     })
     .unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+async fn macos_cmd_shortcuts_close_popup_and_open_settings(cx: &mut TestAppContext) {
+    let (handle, _, _) =
+        open_popup_with(Some(Language::English), ConfigFile::default(), vec![], cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("cmd-w", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update_window(handle, |_, _, _| ()).is_err());
+
+    let (handle, _, settings) =
+        open_popup_with(Some(Language::English), ConfigFile::default(), vec![], cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("cmd-,", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| settings.read(cx).window_is_open()));
 }

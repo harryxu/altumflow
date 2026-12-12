@@ -437,3 +437,21 @@ async fn freedict_panel_checks_selected_pair_and_manages_installed_dictionaries(
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+async fn macos_cmd_w_closes_settings_window(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_settings_with(
+        |cx| AppSettings::with_providers(ConfigFile::default(), vec![], cx),
+        cx,
+    )
+    .await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("cmd-w", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert!(cx.update_window(handle, |_, _, _| ()).is_err());
+}

@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Context as _, Result, ensure};
 use ashpd::zbus::{Connection, connection::Builder};
 
-use super::APP_ID;
+use crate::desktop::APP_ID;
 
 const KWIN_BUS: &str = "org.kde.KWin";
 const KWIN_SCRIPTING_PATH: &str = "/Scripting";

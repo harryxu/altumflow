@@ -1,4 +1,4 @@
-use std::{fs, path::Path, process::Command};
+use std::path::Path;
 
 use gpui::{
     App, Context, Entity, FontWeight, Pixels,
@@ -87,9 +87,7 @@ impl GeneralSettings {
         let directory = self.file.directory().map(Path::to_path_buf);
         let open = cx.background_executor().spawn(async move {
             directory.is_some_and(|directory| {
-                fs::create_dir_all(&directory)
-                    .and_then(|()| Command::new("xdg-open").arg(directory).status())
-                    .is_ok_and(|status| status.success())
+                crate::desktop::open_directory(&directory).unwrap_or(false)
             })
         });
         cx.spawn(async move |settings, cx| {
