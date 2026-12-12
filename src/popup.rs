@@ -28,7 +28,7 @@ use crate::{
         Language, MAX_SOURCE_BYTES, ProviderId, overflow_removal_range,
         workflow::{TranslationRequest, TranslationStatus, TranslationWorkflow},
     },
-    ui::{SelectOption, follow_system_appearance},
+    ui::{SelectOption, sync_window_theme},
 };
 
 use reorder::ProviderDragState;
@@ -195,7 +195,7 @@ impl Popup {
             cx,
             move |window, cx| {
                 cx.new(|cx| {
-                    follow_system_appearance(window, cx);
+                    sync_window_theme(settings.clone(), window, cx);
                     let input = cx.new(|cx| {
                         let mut input =
                             TextareaState::new(window, cx).placeholder("Enter source text");

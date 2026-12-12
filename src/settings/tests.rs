@@ -737,3 +737,94 @@ async fn macos_dictionary_panel_toggles_backend_and_matches_search(cx: &mut Test
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn ui_theme_defaults_to_system_switches_live_and_persists(cx: &mut TestAppContext) {
+    use gpui::component::{ActiveTheme, ThemeMode};
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-settings-theme-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+
+    let (handle, view, settings) = open_settings_with(
+        {
+            let config = config.clone();
+            move |cx| AppSettings::with_config(config, cx)
+        },
+        cx,
+    )
+    .await;
+
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).theme(cx)),
+        ThemePreference::System
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("ui-theme-system").is_some());
+        assert!(window.try_find("ui-theme-light").is_some());
+        assert!(window.try_find("ui-theme-dark").is_some());
+        window.click("ui-theme-dark", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).theme(cx)),
+        ThemePreference::Dark
+    );
+    assert_eq!(cx.update(|cx| cx.theme().mode), ThemeMode::Dark);
+    assert_eq!(config.load()["appearance"]["theme"].as_str(), Some("dark"));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("ui-theme-light", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).theme(cx)),
+        ThemePreference::Light
+    );
+    assert_eq!(cx.update(|cx| cx.theme().mode), ThemeMode::Light);
+    assert_eq!(config.load()["appearance"]["theme"].as_str(), Some("light"));
+
+    // Reloading settings from the same config directory restores the saved theme.
+    let reloaded = cx.update(|cx| cx.new(|cx| AppSettings::with_config(config.clone(), cx)));
+    assert_eq!(
+        cx.update(|cx| reloaded.read(cx).theme(cx)),
+        ThemePreference::Light
+    );
+
+    // Search filters directly to the Theme control inside Appearance.
+    type_search(handle, &view, "dark", cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("ui-theme-dark").is_some());
+        assert!(window.try_find(("font-size", 20usize)).is_none());
+    })
+    .unwrap();
+
+    // Switching back to System follows the window's system appearance.
+    cx.update_window(handle, |_, window, cx| {
+        let system_mode = ThemeMode::from(window.appearance());
+        window.click("ui-theme-system", cx);
+        assert_eq!(cx.theme().mode, system_mode);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).theme(cx)),
+        ThemePreference::System
+    );
+    assert_eq!(
+        config.load()["appearance"]["theme"].as_str(),
+        Some("system")
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

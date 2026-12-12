@@ -1,10 +1,10 @@
 use std::{path::Path, sync::Arc};
 
 use gpui::{
-    App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Pixels,
+    App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Pixels, WindowAppearance,
     base::Selectable,
     component::{
-        ActiveTheme, IconName, Sizable,
+        ActiveTheme, IconName, Sizable, ThemeMode,
         alert::Alert,
         button::{Button, ButtonGroup, ButtonVariants},
         group_box::{GroupBox, GroupBoxVariants},
@@ -14,14 +14,78 @@ use gpui::{
     px,
 };
 
-use crate::desktop::shortcut::{
-    GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost, ShortcutModifiers,
+use crate::{
+    desktop::shortcut::{
+        GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost, ShortcutModifiers,
+    },
+    ui::apply_theme_mode,
 };
 
 use super::{matches_query, preferences::ConfigFile};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::System, "System"),
+        (Self::Light, "Light"),
+        (Self::Dark, "Dark"),
+    ];
+
+    pub(crate) fn as_config_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    fn button_id(self) -> &'static str {
+        match self {
+            Self::System => "ui-theme-system",
+            Self::Light => "ui-theme-light",
+            Self::Dark => "ui-theme-dark",
+        }
+    }
+
+    fn from_config_str(value: &str) -> Option<Self> {
+        match value {
+            "system" => Some(Self::System),
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    pub fn resolve_mode(self, system: WindowAppearance) -> ThemeMode {
+        match self {
+            Self::System => ThemeMode::from(system),
+            Self::Light => ThemeMode::Light,
+            Self::Dark => ThemeMode::Dark,
+        }
+    }
+}
+
 const DEFAULT_FONT_SIZE: u16 = 20;
 const FONT_SIZES: [(u16, &str); 4] = [(16, "16 px"), (20, "20 px"), (24, "24 px"), (28, "28 px")];
+
+const THEME_KEYWORDS: &[&str] = &[
+    "General",
+    "Appearance",
+    "Theme",
+    "Color",
+    "System",
+    "Light",
+    "Dark",
+    "Follow system",
+    "Choose how Altumflow looks across windows.",
+];
 
 const FONT_SIZE_KEYWORDS: &[&str] = &[
     "General",
@@ -59,6 +123,7 @@ const CONFIG_FOLDER_KEYWORDS: &[&str] = &[
 ];
 
 pub(super) struct GeneralSettings {
+    theme: ThemePreference,
     font_size: u16,
     file: ConfigFile,
     shortcut_host: Arc<dyn GlobalShortcutHost>,
@@ -68,6 +133,7 @@ pub(super) struct GeneralSettings {
     recorder_focus: FocusHandle,
     shortcut_error: Option<String>,
     shortcut_save_failed: bool,
+    theme_save_failed: bool,
     save_failed: bool,
     open_directory_failed: bool,
 }
@@ -79,6 +145,10 @@ impl GeneralSettings {
         cx: &mut Context<Self>,
     ) -> Self {
         let saved = file.load();
+        let theme = saved["appearance"]["theme"]
+            .as_str()
+            .and_then(ThemePreference::from_config_str)
+            .unwrap_or_default();
         let font_size = saved["appearance"]["font_size"]
             .as_u64()
             .and_then(|size| u16::try_from(size).ok())
@@ -91,6 +161,7 @@ impl GeneralSettings {
         );
         let translate = load_shortcut(&saved, GlobalShortcutAction::Translate, None);
         Self {
+            theme,
             font_size,
             file,
             shortcut_host,
@@ -100,9 +171,14 @@ impl GeneralSettings {
             recorder_focus: cx.focus_handle(),
             shortcut_error: None,
             shortcut_save_failed: false,
+            theme_save_failed: false,
             save_failed: false,
             open_directory_failed: false,
         }
+    }
+
+    pub(super) fn theme(&self) -> ThemePreference {
+        self.theme
     }
 
     pub(super) fn font_size(&self) -> Pixels {
@@ -221,6 +297,28 @@ impl GeneralSettings {
         cx.notify();
     }
 
+    fn select_theme(
+        &mut self,
+        theme: ThemePreference,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.theme == theme && !self.theme_save_failed {
+            return;
+        }
+        self.theme = theme;
+        self.theme_save_failed = self
+            .file
+            .save_section(
+                &["appearance"],
+                serde_json::json!({"theme": self.theme.as_config_str()}),
+            )
+            .is_err();
+        let mode = self.theme.resolve_mode(window.appearance());
+        apply_theme_mode(mode, Some(window), cx);
+        cx.notify();
+    }
+
     fn select_font_size(&mut self, font_size: u16, cx: &mut Context<Self>) {
         if self.font_size == font_size && !self.save_failed {
             return;
@@ -254,9 +352,14 @@ impl GeneralSettings {
     }
 
     pub(super) fn has_match(query: &str) -> bool {
-        Self::matches_font_size(query)
+        Self::matches_theme(query)
+            || Self::matches_font_size(query)
             || Self::matches_config_folder(query)
             || Self::matches_shortcuts(query)
+    }
+
+    fn matches_theme(query: &str) -> bool {
+        matches_query(query, THEME_KEYWORDS)
     }
 
     fn matches_font_size(query: &str) -> bool {
@@ -292,7 +395,9 @@ impl GeneralSettings {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let state = entity.read(cx);
+        let theme_preference = state.theme;
         let size = state.font_size;
+        let theme_save_failed = state.theme_save_failed;
         let save_failed = state.save_failed;
         let open_directory_failed = state.open_directory_failed;
         let supports_shortcuts = state.shortcut_host.supports_in_app_binding();
@@ -302,7 +407,9 @@ impl GeneralSettings {
         let recorder_focus = state.recorder_focus.clone();
         let shortcut_error = state.shortcut_error.clone();
         let shortcut_save_failed = state.shortcut_save_failed;
+        let show_theme = Self::matches_theme(query);
         let show_font_size = Self::matches_font_size(query);
+        let show_appearance = show_theme || show_font_size;
         let show_shortcuts = supports_shortcuts && Self::matches_shortcuts(query);
 
         div()
@@ -379,8 +486,9 @@ impl GeneralSettings {
                         ),
                 )
             })
-            .when(show_font_size, |panel| {
-                let entity = entity.clone();
+            .when(show_appearance, |panel| {
+                let entity_for_theme = entity.clone();
+                let entity_for_font = entity.clone();
                 panel.child(
                     GroupBox::new()
                         .id("general-appearance")
@@ -390,36 +498,114 @@ impl GeneralSettings {
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(8.))
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child("Font size"))
-                                .child(
-                                    div()
-                                        .text_color(muted)
-                                        .child("Applies to source and translated text."),
-                                )
-                                .child(
-                                    ButtonGroup::new("font-sizes")
-                                        .small()
-                                        .children(FONT_SIZES.map(|(option, label)| {
-                                            Button::new(("font-size", usize::from(option)))
-                                                .label(label)
-                                                .accessibility_label(format!("Font size {label}"))
-                                                .selected(size == option)
-                                        }))
-                                        .on_click(move |indices: &Vec<usize>, _, cx| {
-                                            if let Some(&index) = indices.first() {
-                                                entity.update(cx, |settings, cx| {
-                                                    settings
-                                                        .select_font_size(FONT_SIZES[index].0, cx);
-                                                });
-                                            }
-                                        }),
-                                )
-                                .when(save_failed, |group| {
-                                    group.child(Alert::warning(
-                                        "font-size-save",
-                                        "The font size is active for this session. Could not save it for next time.",
-                                    ))
+                                .gap(px(16.))
+                                .when(show_theme, |appearance| {
+                                    appearance.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child("Theme"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_color(muted)
+                                                    .child("Choose how Altumflow looks across windows."),
+                                            )
+                                            .child(
+                                                ButtonGroup::new("ui-themes")
+                                                    .small()
+                                                    .children(ThemePreference::ALL.map(
+                                                        |(option, label)| {
+                                                            Button::new(option.button_id())
+                                                                .label(label)
+                                                                .accessibility_label(format!(
+                                                                    "Theme {label}"
+                                                                ))
+                                                                .selected(theme_preference == option)
+                                                        },
+                                                    ))
+                                                    .on_click(
+                                                        move |indices: &Vec<usize>, window, cx| {
+                                                            if let Some(&index) = indices.first() {
+                                                                entity_for_theme.update(
+                                                                    cx,
+                                                                    |settings, cx| {
+                                                                        settings.select_theme(
+                                                                            ThemePreference::ALL
+                                                                                [index]
+                                                                                .0,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                );
+                                                            }
+                                                        },
+                                                    ),
+                                            )
+                                            .when(theme_save_failed, |group| {
+                                                group.child(Alert::warning(
+                                                    "theme-save",
+                                                    "The theme is active for this session. Could not save it for next time.",
+                                                ))
+                                            }),
+                                    )
+                                })
+                                .when(show_font_size, |appearance| {
+                                    appearance.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child("Font size"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_color(muted)
+                                                    .child("Applies to source and translated text."),
+                                            )
+                                            .child(
+                                                ButtonGroup::new("font-sizes")
+                                                    .small()
+                                                    .children(FONT_SIZES.map(|(option, label)| {
+                                                        Button::new((
+                                                            "font-size",
+                                                            usize::from(option),
+                                                        ))
+                                                        .label(label)
+                                                        .accessibility_label(format!(
+                                                            "Font size {label}"
+                                                        ))
+                                                        .selected(size == option)
+                                                    }))
+                                                    .on_click(move |indices: &Vec<usize>, _, cx| {
+                                                        if let Some(&index) = indices.first() {
+                                                            entity_for_font.update(
+                                                                cx,
+                                                                |settings, cx| {
+                                                                    settings.select_font_size(
+                                                                        FONT_SIZES[index].0,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            );
+                                                        }
+                                                    }),
+                                            )
+                                            .when(save_failed, |group| {
+                                                group.child(Alert::warning(
+                                                    "font-size-save",
+                                                    "The font size is active for this session. Could not save it for next time.",
+                                                ))
+                                            }),
+                                    )
                                 }),
                         ),
                 )

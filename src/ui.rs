@@ -14,7 +14,10 @@ use gpui::{
     px,
 };
 
-use crate::translation::{ProviderId, TranslationProvider};
+use crate::{
+    settings::AppSettings,
+    translation::{ProviderId, TranslationProvider},
+};
 
 icon_assets!(ExtraIcons, [ArrowLeftRight, Earth, GripVertical, Pin]);
 
@@ -84,15 +87,24 @@ pub fn provider_title(
         .child(name)
 }
 
-pub fn follow_system_appearance<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
-    fn sync(window: &mut Window, cx: &mut gpui::App) {
-        if cx.theme().mode != ThemeMode::from(window.appearance()) {
-            Theme::sync_system_appearance(Some(window), cx);
-        }
+pub fn apply_theme_mode(mode: ThemeMode, window: Option<&mut Window>, cx: &mut App) {
+    if cx.theme().mode != mode {
+        Theme::change(mode, window, cx);
+    }
+}
+
+pub fn sync_window_theme<V: 'static>(
+    settings: gpui::Entity<AppSettings>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    fn sync(settings: &gpui::Entity<AppSettings>, window: &mut Window, cx: &mut App) {
+        let mode = settings.read(cx).theme(cx).resolve_mode(window.appearance());
+        apply_theme_mode(mode, Some(window), cx);
     }
 
-    sync(window, cx);
-    cx.observe_window_appearance(window, |_, window, cx| sync(window, cx))
+    sync(&settings, window, cx);
+    cx.observe_window_appearance(window, move |_, window, cx| sync(&settings, window, cx))
         .detach();
 }
 

@@ -35,8 +35,9 @@ use crate::{
         shortcut::{GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost},
     },
     translation::{ProviderId, TranslationBackend, TranslationProvider},
-    ui::{follow_system_appearance, provider_title, window_title},
+    ui::{provider_title, sync_window_theme, window_title},
 };
+pub use general::ThemePreference;
 use general::GeneralSettings;
 use preferences::ConfigFile;
 
@@ -314,6 +315,10 @@ impl AppSettings {
             .find(|entry| entry.provider().id() == id)
     }
 
+    pub fn theme(&self, cx: &App) -> ThemePreference {
+        self.general.read(cx).theme()
+    }
+
     pub fn font_size(&self, cx: &App) -> gpui::Pixels {
         self.general.read(cx).font_size()
     }
@@ -400,7 +405,7 @@ impl AppSettings {
                 let general = settings.general.clone();
                 let provider_entries = settings.providers.clone();
                 cx.new(|cx| {
-                    follow_system_appearance(window, cx);
+                    sync_window_theme(settings_entity.clone(), window, cx);
                     let search_input = cx.new(|cx| {
                         InputState::new(window, cx)
                             .placeholder("Search settings...")
