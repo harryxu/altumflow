@@ -60,6 +60,10 @@ pub fn focus_popup() -> bool {
     window::focus_popup()
 }
 
+pub fn set_dock_visible(visible: bool) {
+    window::set_dock_visible(visible);
+}
+
 pub fn prepare_popup(_auto_dismiss: bool, _pinned: bool) -> Result<()> {
     Ok(())
 }

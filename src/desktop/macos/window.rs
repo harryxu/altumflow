@@ -2,8 +2,8 @@ use anyhow::{Result, bail};
 use dispatch2::DispatchQueue;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
-    NSApplication, NSFloatingWindowLevel, NSNormalWindowLevel, NSWindow,
-    NSWindowCollectionBehavior, NSWindowLevel,
+    NSApplication, NSApplicationActivationPolicy, NSFloatingWindowLevel, NSNormalWindowLevel,
+    NSWindow, NSWindowCollectionBehavior, NSWindowLevel,
 };
 
 const POPUP_WINDOW_TITLE: &str = "Altumflow";
@@ -62,6 +62,26 @@ pub(super) fn set_popup_pinned(pinned: bool) -> Result<()> {
     })
 }
 
+pub(crate) fn activation_policy_for_dock(visible: bool) -> NSApplicationActivationPolicy {
+    if visible {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    }
+}
+
+pub(super) fn set_dock_visible(visible: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(activation_policy_for_dock(visible));
+    if visible {
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+    }
+}
+
 pub(super) fn focus_popup() -> bool {
     on_main_thread(|mtm| {
         let Some(window) = find_popup_window(mtm) else {
@@ -109,6 +129,20 @@ mod tests {
             !unpinned
                 .collection_behavior
                 .contains(NSWindowCollectionBehavior::CanJoinAllSpaces)
+        );
+    }
+
+    #[test]
+    fn maps_dock_visibility_to_macos_activation_policy() {
+        use objc2_app_kit::NSApplicationActivationPolicy;
+
+        assert_eq!(
+            activation_policy_for_dock(true),
+            NSApplicationActivationPolicy::Regular
+        );
+        assert_eq!(
+            activation_policy_for_dock(false),
+            NSApplicationActivationPolicy::Accessory
         );
     }
 }

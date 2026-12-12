@@ -51,6 +51,8 @@ pub fn start_shortcuts(
 
 pub fn shutdown_shortcuts() {}
 
+pub fn set_dock_visible(_visible: bool) {}
+
 const SHORTCUT_ID: &str = "translate-selection";
 
 pub fn system_popup_host() -> Arc<dyn PopupHost> {

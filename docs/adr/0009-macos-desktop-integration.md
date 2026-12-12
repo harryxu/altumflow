@@ -1,6 +1,6 @@
 # Integrate macOS desktop activation, selection capture, and popup behavior
 
-Altumflow runs on macOS as a menu-bar-only accessory application (`NSStatusItem`, hidden from the Dock) with the same single-process resident model as Linux ([ADR 0008](0008-defer-two-process-architecture-until-gpui-fast-cold-start.md)). Desktop integration lives behind platform seams outside the translation workflow ([ADR 0004](0004-separate-desktop-integration-from-translation.md)).
+Altumflow runs on macOS as a menu-bar-only accessory application (`NSStatusItem`, hidden from the Dock) with the same single-process resident model as Linux ([ADR 0008](0008-defer-two-process-architecture-until-gpui-fast-cold-start.md)). While the Settings window is open, Altumflow temporarily switches to a regular activation policy (`NSApplicationActivationPolicy::Regular`) so the app appears in the Dock and `Cmd+Tab` switcher, returning to accessory mode when Settings closes. Desktop integration lives behind platform seams outside the translation workflow ([ADR 0004](0004-separate-desktop-integration-from-translation.md)).
 
 ## Selection capture
 

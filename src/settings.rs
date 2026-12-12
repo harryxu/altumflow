@@ -365,6 +365,7 @@ impl AppSettings {
                     true
                 }
                 Err(error) => {
+                    desktop::set_dock_visible(false);
                     eprintln!("Could not open Altumflow Settings. {error}");
                     false
                 }
@@ -379,6 +380,7 @@ impl AppSettings {
         cx: &mut App,
     ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<SettingsWindow>)>> {
         let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
+        desktop::set_dock_visible(true);
         gpui::open_window(
             WindowOptions {
                 app_id: Some(SETTINGS_ID.to_owned()),
@@ -465,6 +467,7 @@ pub(crate) struct SettingsWindow {
 impl Drop for SettingsWindow {
     fn drop(&mut self) {
         self.window_state.handle.set(None);
+        desktop::set_dock_visible(false);
     }
 }
 

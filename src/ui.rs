@@ -7,8 +7,8 @@ use std::{
 use gpui::{
     AssetSource, Context, FontWeight, Image, ImageFormat, MouseButton, Pixels, Result,
     SharedString, Window,
-    assets::{Assets, icon_assets},
-    component::{ActiveTheme, Theme, ThemeMode, searchable_list::SearchableListItem},
+    assets::{Assets, IconName as AssetIconName, icon_assets},
+    component::{ActiveTheme, Icon, Theme, ThemeMode, searchable_list::SearchableListItem},
     div, img,
     prelude::*,
     px,
@@ -16,10 +16,10 @@ use gpui::{
 
 use crate::translation::{ProviderId, TranslationProvider};
 
-icon_assets!(ExtraIcons, [ArrowLeftRight, GripVertical, Pin]);
+icon_assets!(ExtraIcons, [ArrowLeftRight, Earth, GripVertical, Pin]);
 
-/// Application asset source bundling component defaults and the three extra
-/// popup icons instead of embedding the entire Lucide catalog (`AllAssets`).
+/// Application asset source bundling component defaults and the extra
+/// Lucide icons instead of embedding the entire Lucide catalog (`AllAssets`).
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
@@ -37,8 +37,9 @@ impl AssetSource for AppAssets {
     }
 }
 
-/// Renders the provider's icon in full color, or `None` when the provider has no icon.
-pub fn provider_icon(provider: &dyn TranslationProvider, size: Pixels) -> Option<impl IntoElement> {
+/// Renders the provider's icon in full color, or the default Lucide earth icon
+/// when the provider has no custom icon.
+pub fn provider_icon(provider: &dyn TranslationProvider, size: Pixels) -> impl IntoElement {
     // Built once per provider id so image caching sees a stable source across renders.
     static ICONS: LazyLock<Mutex<HashMap<ProviderId, Option<Arc<Image>>>>> =
         LazyLock::new(Mutex::default);
@@ -52,11 +53,18 @@ pub fn provider_icon(provider: &dyn TranslationProvider, size: Pixels) -> Option
                 .icon()
                 .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec())))
         })
-        .clone()?;
-    Some(img(image).size(size).flex_shrink_0())
+        .clone();
+
+    match image {
+        Some(image) => img(image).size(size).flex_shrink_0().into_any_element(),
+        None => Icon::new(AssetIconName::Earth)
+            .size(size)
+            .flex_shrink_0()
+            .into_any_element(),
+    }
 }
 
-/// The provider's name, preceded by its icon when it has one.
+/// The provider's name, preceded by its icon.
 pub fn provider_title(
     provider: &dyn TranslationProvider,
     icon_size: Pixels,
@@ -66,7 +74,7 @@ pub fn provider_title(
         .flex()
         .items_center()
         .gap(px(8.))
-        .children(provider_icon(provider, icon_size))
+        .child(provider_icon(provider, icon_size))
         .child(name)
 }
 
@@ -126,6 +134,7 @@ mod tests {
     fn loads_all_used_popup_and_settings_icons() {
         let paths = [
             AssetIconName::ArrowLeftRight.path(),
+            AssetIconName::Earth.path(),
             AssetIconName::GripVertical.path(),
             AssetIconName::Pin.path(),
             IconName::Search.path(),
