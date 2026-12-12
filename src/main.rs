@@ -56,10 +56,16 @@ fn main() -> Result<()> {
     if env::var_os("ALTUMFLOW_NO_PORTAL").is_none() {
         desktop::register_shortcut(sender.clone());
     }
-    gpui::application()
+    let reopen_sender = sender.clone();
+    let app = gpui::application()
         .with_assets(ui::AppAssets)
-        .with_quit_mode(QuitMode::Explicit)
-        .run(move |cx| {
+        .with_quit_mode(QuitMode::Explicit);
+    app.on_reopen(move |cx| {
+        if cx.windows().is_empty() {
+            let _ = reopen_sender.try_send(Command::Translate);
+        }
+    });
+    app.run(move |cx| {
             if env::var_os("ALTUMFLOW_TRACE").is_some() {
                 eprintln!("compositor={}", cx.compositor_name());
             }
