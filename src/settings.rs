@@ -343,6 +343,10 @@ impl AppSettings {
             .find(|entry| entry.provider().id() == id)
     }
 
+    pub fn show_tray_icon(&self, cx: &App) -> bool {
+        self.general.read(cx).show_tray_icon()
+    }
+
     pub fn theme(&self, cx: &App) -> ThemePreference {
         self.general.read(cx).theme()
     }

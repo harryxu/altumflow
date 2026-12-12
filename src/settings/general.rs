@@ -105,6 +105,7 @@ const FONT_SIZE_KEYWORDS: &[&str] = &[
 
 const STARTUP_KEYWORDS: &[&str] = &[
     "General",
+    "System",
     "Startup",
     "Launch at login",
     "Start at login",
@@ -112,6 +113,17 @@ const STARTUP_KEYWORDS: &[&str] = &[
     "Auto start",
     "Boot",
     "Start Altumflow automatically when you sign in.",
+];
+
+const TRAY_ICON_KEYWORDS: &[&str] = &[
+    "General",
+    "System",
+    "System tray",
+    "Tray",
+    "Tray icon",
+    "Menu bar",
+    "Show icon in system tray",
+    "Display the Altumflow icon in the system tray for quick access.",
 ];
 
 const SHORTCUT_KEYWORDS: &[&str] = &[
@@ -145,6 +157,8 @@ pub(super) struct GeneralSettings {
     autostart_host: Arc<dyn AutostartHost>,
     launch_at_login: bool,
     autostart_error: Option<String>,
+    show_tray_icon: bool,
+    tray_icon_save_failed: bool,
     translate_selection: Option<GlobalShortcut>,
     translate: Option<GlobalShortcut>,
     recording_shortcut: Option<GlobalShortcutAction>,
@@ -174,6 +188,9 @@ impl GeneralSettings {
             .filter(|size| FONT_SIZES.iter().any(|(option, _)| option == size))
             .unwrap_or(DEFAULT_FONT_SIZE);
         let launch_at_login = autostart_host.is_enabled();
+        let show_tray_icon = saved["appearance"]["show_tray_icon"]
+            .as_bool()
+            .unwrap_or(true);
         let translate_selection = load_shortcut(
             &saved,
             GlobalShortcutAction::TranslateSelection,
@@ -188,6 +205,8 @@ impl GeneralSettings {
             autostart_host,
             launch_at_login,
             autostart_error: None,
+            show_tray_icon,
+            tray_icon_save_failed: false,
             translate_selection,
             translate,
             recording_shortcut: None,
@@ -208,6 +227,10 @@ impl GeneralSettings {
     #[cfg(test)]
     pub(super) fn autostart_error(&self) -> Option<&str> {
         self.autostart_error.as_deref()
+    }
+
+    pub(super) fn show_tray_icon(&self) -> bool {
+        self.show_tray_icon
     }
 
     pub(super) fn theme(&self) -> ThemePreference {
@@ -346,6 +369,22 @@ impl GeneralSettings {
         cx.notify();
     }
 
+    fn set_show_tray_icon(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.show_tray_icon == visible && !self.tray_icon_save_failed {
+            return;
+        }
+        self.show_tray_icon = visible;
+        crate::desktop::set_tray_visible(visible, cx);
+        self.tray_icon_save_failed = self
+            .file
+            .save_section(
+                &["appearance"],
+                serde_json::json!({ "show_tray_icon": self.show_tray_icon }),
+            )
+            .is_err();
+        cx.notify();
+    }
+
     fn select_theme(
         &mut self,
         theme: ThemePreference,
@@ -402,6 +441,7 @@ impl GeneralSettings {
 
     pub(super) fn has_match(query: &str) -> bool {
         Self::matches_startup(query)
+            || Self::matches_tray_icon(query)
             || Self::matches_theme(query)
             || Self::matches_font_size(query)
             || Self::matches_config_folder(query)
@@ -410,6 +450,10 @@ impl GeneralSettings {
 
     fn matches_startup(query: &str) -> bool {
         matches_query(query, STARTUP_KEYWORDS)
+    }
+
+    fn matches_tray_icon(query: &str) -> bool {
+        matches_query(query, TRAY_ICON_KEYWORDS)
     }
 
     fn matches_theme(query: &str) -> bool {
@@ -451,6 +495,8 @@ impl GeneralSettings {
         let state = entity.read(cx);
         let launch_at_login = state.launch_at_login;
         let autostart_error = state.autostart_error.clone();
+        let show_tray_icon = state.show_tray_icon;
+        let tray_icon_save_failed = state.tray_icon_save_failed;
         let theme_preference = state.theme;
         let size = state.font_size;
         let theme_save_failed = state.theme_save_failed;
@@ -464,6 +510,8 @@ impl GeneralSettings {
         let shortcut_error = state.shortcut_error.clone();
         let shortcut_save_failed = state.shortcut_save_failed;
         let show_startup = Self::matches_startup(query);
+        let show_tray = Self::matches_tray_icon(query);
+        let show_system = show_startup || show_tray;
         let show_theme = Self::matches_theme(query);
         let show_font_size = Self::matches_font_size(query);
         let show_appearance = show_theme || show_font_size;
@@ -667,36 +715,87 @@ impl GeneralSettings {
                         ),
                 )
             })
-            .when(show_startup, |panel| {
-                let entity = entity.clone();
+            .when(show_system, |panel| {
+                let entity_for_startup = entity.clone();
+                let entity_for_tray = entity.clone();
                 panel.child(
                     GroupBox::new()
-                        .id("general-startup")
+                        .id("general-system")
                         .outline()
-                        .title("Startup")
+                        .title("System")
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(8.))
-                                .child(
-                                    Checkbox::new("launch-at-login")
-                                        .checked(launch_at_login)
-                                        .label("Launch at login")
-                                        .on_click(move |checked, _, cx| {
-                                            let enabled = *checked;
-                                            entity.update(cx, |settings, cx| {
-                                                settings.set_launch_at_login(enabled, cx);
-                                            });
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(muted)
-                                        .child("Start Altumflow automatically when you sign in."),
-                                )
-                                .when_some(autostart_error, |group, message| {
-                                    group.child(Alert::warning("launch-at-login-error", message))
+                                .gap(px(14.))
+                                .when(show_startup, |system| {
+                                    system.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(8.))
+                                            .child(
+                                                Checkbox::new("launch-at-login")
+                                                    .checked(launch_at_login)
+                                                    .label("Launch at login")
+                                                    .on_click(move |checked, _, cx| {
+                                                        let enabled = *checked;
+                                                        entity_for_startup.update(
+                                                            cx,
+                                                            |settings, cx| {
+                                                                settings.set_launch_at_login(
+                                                                    enabled, cx,
+                                                                );
+                                                            },
+                                                        );
+                                                    }),
+                                            )
+                                            .child(
+                                                div().text_color(muted).child(
+                                                    "Start Altumflow automatically when you sign in.",
+                                                ),
+                                            )
+                                            .when_some(autostart_error, |group, message| {
+                                                group.child(Alert::warning(
+                                                    "launch-at-login-error",
+                                                    message,
+                                                ))
+                                            }),
+                                    )
+                                })
+                                .when(show_tray, |system| {
+                                    system.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(8.))
+                                            .child(
+                                                Checkbox::new("show-tray-icon")
+                                                    .checked(show_tray_icon)
+                                                    .label("Show icon in system tray")
+                                                    .on_click(move |checked, _, cx| {
+                                                        let visible = *checked;
+                                                        entity_for_tray.update(
+                                                            cx,
+                                                            |settings, cx| {
+                                                                settings
+                                                                    .set_show_tray_icon(visible, cx);
+                                                            },
+                                                        );
+                                                    }),
+                                            )
+                                            .child(
+                                                div().text_color(muted).child(
+                                                    "Display the Altumflow icon in the system tray for quick access.",
+                                                ),
+                                            )
+                                            .when(tray_icon_save_failed, |group| {
+                                                group.child(Alert::warning(
+                                                    "tray-icon-save",
+                                                    "The tray icon setting is active for this session. Could not save it for next time.",
+                                                ))
+                                            }),
+                                    )
                                 }),
                         ),
                 )

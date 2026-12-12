@@ -102,8 +102,9 @@ fn main() -> Result<()> {
             settings::bind_keys(cx);
             let settings = cx.new(AppSettings::load);
             let initial_shortcuts = settings.read(cx).global_shortcuts(cx);
+            let show_tray_icon = settings.read(cx).show_tray_icon(cx);
             desktop::start_shortcuts(sender.clone(), &initial_shortcuts);
-            desktop::start_tray(sender, cx);
+            desktop::start_tray(sender, show_tray_icon, cx);
             let auto_dismiss =
                 env::var_os("ALTUMFLOW_KEEP_POPUP_OPEN").as_deref() != Some("1".as_ref());
             let popup_host = desktop::system_popup_host();

@@ -158,13 +158,38 @@ struct TrayState {
 
 thread_local! {
     static TRAY_STATE: RefCell<Option<TrayState>> = const { RefCell::new(None) };
+    static TRAY_COMMANDS: RefCell<Option<Sender<Command>>> = const { RefCell::new(None) };
 }
 
-pub fn start(commands: Sender<Command>) -> Result<()> {
+pub fn start(commands: Sender<Command>, visible: bool) -> Result<()> {
     let mtm = MainThreadMarker::new().context("macOS tray must be started on the main thread")?;
 
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    TRAY_COMMANDS.with(|slot| *slot.borrow_mut() = Some(commands));
+    if visible {
+        show()?;
+    }
+    Ok(())
+}
+
+pub fn set_visible(visible: bool) -> Result<()> {
+    if visible {
+        show()
+    } else {
+        hide();
+        Ok(())
+    }
+}
+
+fn show() -> Result<()> {
+    if TRAY_STATE.with(|slot| slot.borrow().is_some()) {
+        return Ok(());
+    }
+    let Some(commands) = TRAY_COMMANDS.with(|slot| slot.borrow().clone()) else {
+        return Ok(());
+    };
+    let mtm = MainThreadMarker::new().context("macOS tray must be started on the main thread")?;
 
     let status_bar = NSStatusBar::systemStatusBar();
     let status_item = status_bar.statusItemWithLength(NSVariableStatusItemLength);
@@ -219,11 +244,18 @@ pub fn start(commands: Sender<Command>) -> Result<()> {
     Ok(())
 }
 
-pub fn shutdown() {
+fn hide() {
     TRAY_STATE.with(|slot| {
         if let Some(state) = slot.borrow_mut().take() {
             NSStatusBar::systemStatusBar().removeStatusItem(&state.status_item);
         }
+    });
+}
+
+pub fn shutdown() {
+    hide();
+    TRAY_COMMANDS.with(|slot| {
+        slot.borrow_mut().take();
     });
 }
 

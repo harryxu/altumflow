@@ -23,8 +23,8 @@ use macos as platform;
 
 pub use platform::{
     Selection, cleanup_popup, focus_popup, prepare_popup, register_shortcut, set_dock_visible,
-    shutdown_shortcuts, shutdown_tray, start_shortcuts, start_tray, system_autostart_host,
-    system_popup_host, system_shortcut_host,
+    set_tray_visible, shutdown_shortcuts, shutdown_tray, start_shortcuts, start_tray,
+    system_autostart_host, system_popup_host, system_shortcut_host,
 };
 #[cfg(target_os = "macos")]
 pub use platform::active_display_id;

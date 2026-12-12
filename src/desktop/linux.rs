@@ -1,7 +1,7 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, OnceLock},
     thread,
 };
 
@@ -291,17 +291,56 @@ pub(super) fn instance_directory() -> Result<PathBuf> {
     Ok(PathBuf::from(runtime).join("altumflow").join(display_name))
 }
 
-pub fn start_tray(commands: Sender<Command>, cx: &gpui::App) {
-    cx.background_executor()
-        .spawn(async move {
-            if let Err(error) = tray::run(commands).await {
-                eprintln!("Could not start the Altumflow tray icon. {error:#}");
-            }
-        })
-        .detach();
+#[derive(Default)]
+struct TrayControl {
+    commands: Option<Sender<Command>>,
+    stop: Option<Sender<()>>,
 }
 
-pub fn shutdown_tray() {}
+fn tray_control() -> &'static Mutex<TrayControl> {
+    static CONTROL: OnceLock<Mutex<TrayControl>> = OnceLock::new();
+    CONTROL.get_or_init(Mutex::default)
+}
+
+pub fn start_tray(commands: Sender<Command>, visible: bool, cx: &gpui::App) {
+    {
+        let mut control = tray_control().lock().unwrap();
+        control.commands = Some(commands);
+    }
+    if visible {
+        set_tray_visible(true, cx);
+    }
+}
+
+pub fn set_tray_visible(visible: bool, cx: &gpui::App) {
+    let mut control = tray_control().lock().unwrap();
+    if visible {
+        if control.stop.is_some() {
+            return;
+        }
+        let Some(commands) = control.commands.clone() else {
+            return;
+        };
+        let (stop_tx, stop_rx) = async_channel::bounded(1);
+        control.stop = Some(stop_tx);
+        drop(control);
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(error) = tray::run(commands, stop_rx).await {
+                    eprintln!("Could not start the Altumflow tray icon. {error:#}");
+                }
+            })
+            .detach();
+    } else {
+        control.stop.take();
+    }
+}
+
+pub fn shutdown_tray() {
+    let mut control = tray_control().lock().unwrap();
+    control.stop.take();
+    control.commands.take();
+}
 
 pub fn register_shortcut(sender: Sender<Command>) {
     thread::spawn(move || {

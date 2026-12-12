@@ -83,9 +83,15 @@ pub(super) fn instance_directory() -> Result<PathBuf> {
     Ok(std::env::temp_dir().join("altumflow"))
 }
 
-pub fn start_tray(commands: Sender<Command>, _cx: &gpui::App) {
-    if let Err(error) = tray::start(commands) {
+pub fn start_tray(commands: Sender<Command>, visible: bool, _cx: &gpui::App) {
+    if let Err(error) = tray::start(commands, visible) {
         eprintln!("Could not start the Altumflow tray icon. {error:#}");
+    }
+}
+
+pub fn set_tray_visible(visible: bool, _cx: &gpui::App) {
+    if let Err(error) = tray::set_visible(visible) {
+        eprintln!("Could not update the Altumflow tray icon visibility. {error:#}");
     }
 }
 

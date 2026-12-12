@@ -4,7 +4,8 @@ use std::{
 };
 
 use anyhow::Result;
-use async_channel::Sender;
+use async_channel::{Receiver, Sender};
+use futures_lite::future::race;
 use ksni::{Icon, MenuItem, Tray, TrayMethods as _, menu::StandardItem};
 
 use crate::desktop::{APP_ID, Command};
@@ -111,7 +112,7 @@ impl Tray for AltumflowTray {
     }
 }
 
-pub async fn run(commands: Sender<Command>) -> Result<()> {
+pub async fn run(commands: Sender<Command>, stop: Receiver<()>) -> Result<()> {
     // Omarchy resolves the icon by name and paints it with the bar foreground.
     // Other hosts can continue to display the high-contrast pixmaps.
     let data_home = if is_hyprland() && is_omarchy() {
@@ -126,7 +127,15 @@ pub async fn run(commands: Sender<Command>) -> Result<()> {
         .assume_sni_available(true)
         .spawn()
         .await?;
-    commands.closed().await;
+    race(
+        async {
+            commands.closed().await;
+        },
+        async {
+            let _ = stop.recv().await;
+        },
+    )
+    .await;
     tray.shutdown().await;
     Ok(())
 }

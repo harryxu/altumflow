@@ -929,3 +929,66 @@ async fn launch_at_login_checkbox_toggles_autostart_handles_errors_and_matches_s
     );
     assert!(!autostart_host.enabled.load(Ordering::SeqCst));
 }
+
+#[gpui::test]
+async fn show_tray_icon_checkbox_defaults_to_checked_persists_and_matches_search(
+    cx: &mut TestAppContext,
+) {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-settings-tray-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+
+    let (handle, view, settings) = open_settings_with(
+        {
+            let config = config.clone();
+            move |cx| AppSettings::with_config(config, cx)
+        },
+        cx,
+    )
+    .await;
+
+    assert!(cx.update(|cx| settings.read(cx).show_tray_icon(cx)));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("show-tray-icon").is_some());
+    })
+    .unwrap();
+
+    type_search(handle, &view, "tray", cx);
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find("show-tray-icon").is_some());
+        assert!(window.try_find("launch-at-login").is_none());
+        window.click("show-tray-icon", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert!(!cx.update(|cx| settings.read(cx).show_tray_icon(cx)));
+    assert_eq!(
+        config.load()["appearance"]["show_tray_icon"].as_bool(),
+        Some(false)
+    );
+
+    // Reloading settings from the same config directory restores the saved value.
+    let reloaded = cx.update(|cx| cx.new(|cx| AppSettings::with_config(config.clone(), cx)));
+    assert!(!cx.update(|cx| reloaded.read(cx).show_tray_icon(cx)));
+
+    // Re-checking restores it to true.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("show-tray-icon", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| settings.read(cx).show_tray_icon(cx)));
+    assert_eq!(
+        config.load()["appearance"]["show_tray_icon"].as_bool(),
+        Some(true)
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
