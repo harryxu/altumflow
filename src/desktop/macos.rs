@@ -14,17 +14,7 @@ impl Selection {
     }
 }
 
-pub mod tray {
-    use anyhow::Result;
-    use async_channel::Sender;
-
-    use crate::desktop::Command;
-
-    pub async fn run(commands: Sender<Command>) -> Result<()> {
-        commands.closed().await;
-        Ok(())
-    }
-}
+pub mod tray;
 
 pub fn system_popup_host() -> Arc<dyn PopupHost> {
     Arc::new(SystemPopupHost)
@@ -54,6 +44,16 @@ pub fn cleanup_popup() {}
 
 pub(super) fn instance_directory() -> Result<PathBuf> {
     Ok(std::env::temp_dir().join("altumflow"))
+}
+
+pub fn start_tray(commands: Sender<Command>, _cx: &gpui::App) {
+    if let Err(error) = tray::start(commands) {
+        eprintln!("Could not start the Altumflow tray icon. {error:#}");
+    }
+}
+
+pub fn shutdown_tray() {
+    tray::shutdown();
 }
 
 pub fn register_shortcut(_sender: Sender<Command>) {}

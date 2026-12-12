@@ -21,8 +21,8 @@ use linux as platform;
 use macos as platform;
 
 pub use platform::{
-    Selection, cleanup_popup, focus_popup, prepare_popup, register_shortcut, system_popup_host,
-    tray,
+    Selection, cleanup_popup, focus_popup, prepare_popup, register_shortcut, shutdown_tray,
+    start_tray, system_popup_host,
 };
 
 pub const APP_ID: &str = "io.github.harryxu.Altumflow";

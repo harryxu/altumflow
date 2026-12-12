@@ -101,13 +101,7 @@ fn main() -> Result<()> {
             Popup::bind_keys(cx);
             settings::bind_keys(cx);
             let settings = cx.new(AppSettings::load);
-            cx.background_executor()
-                .spawn(async move {
-                    if let Err(error) = desktop::tray::run(sender).await {
-                        eprintln!("Could not start the Altumflow tray icon. {error:#}");
-                    }
-                })
-                .detach();
+            desktop::start_tray(sender, cx);
             let auto_dismiss =
                 env::var_os("ALTUMFLOW_KEEP_POPUP_OPEN").as_deref() != Some("1".as_ref());
             let popup_host = desktop::system_popup_host();
@@ -135,11 +129,15 @@ fn main() -> Result<()> {
                             result.map_err(|error| SharedString::from(error.to_string()))
                         }
                         Command::OpenSettings => {
-                            cx.update(|cx| AppSettings::open(settings.clone(), cx))
-                                .await;
+                            cx.update(|cx| {
+                                cx.activate(true);
+                                AppSettings::open(settings.clone(), cx)
+                            })
+                            .await;
                             continue;
                         }
                         Command::Quit => {
+                            cx.update(|_| desktop::shutdown_tray());
                             cx.background_executor()
                                 .spawn(async { desktop::cleanup_popup() })
                                 .await;
@@ -184,6 +182,7 @@ fn main() -> Result<()> {
                     }
                     match cx
                         .update(|cx| {
+                            cx.activate(true);
                             Popup::open(
                                 source,
                                 session.clone(),

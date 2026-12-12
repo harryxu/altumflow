@@ -188,6 +188,18 @@ pub(super) fn instance_directory() -> Result<PathBuf> {
     Ok(PathBuf::from(runtime).join("altumflow").join(display_name))
 }
 
+pub fn start_tray(commands: Sender<Command>, cx: &gpui::App) {
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(error) = tray::run(commands).await {
+                eprintln!("Could not start the Altumflow tray icon. {error:#}");
+            }
+        })
+        .detach();
+}
+
+pub fn shutdown_tray() {}
+
 pub fn register_shortcut(sender: Sender<Command>) {
     thread::spawn(move || {
         if let Err(error) = block_on(listen_for_shortcut(sender)) {
