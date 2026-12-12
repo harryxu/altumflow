@@ -235,6 +235,8 @@ async fn provider_order_persists_and_normalizes_on_load(cx: &mut TestAppContext)
             ProviderId("google"),
             ProviderId("bing"),
             ProviderId("freedict"),
+            #[cfg(target_os = "macos")]
+            ProviderId("macos_dictionary"),
         ]
     );
 
@@ -275,6 +277,8 @@ async fn provider_order_persists_and_normalizes_on_load(cx: &mut TestAppContext)
             ProviderId("ecdict"),
             ProviderId("google"),
             ProviderId("freedict"),
+            #[cfg(target_os = "macos")]
+            ProviderId("macos_dictionary"),
         ]
     );
 
@@ -291,6 +295,8 @@ async fn move_provider_preserves_disabled_provider_relative_position(cx: &mut Te
             ProviderId("bing"),
             ProviderId("ecdict"),
             ProviderId("freedict"),
+            #[cfg(target_os = "macos")]
+            ProviderId("macos_dictionary"),
         ]
     );
 
@@ -314,6 +320,8 @@ async fn move_provider_preserves_disabled_provider_relative_position(cx: &mut Te
             ProviderId("google"),
             ProviderId("bing"),
             ProviderId("freedict"),
+            #[cfg(target_os = "macos")]
+            ProviderId("macos_dictionary"),
         ]
     );
 }
@@ -677,6 +685,55 @@ async fn shortcut_recorder_updates_persists_clears_and_rolls_back_on_error(
     });
     assert_eq!(reloaded_sel, None);
     assert_eq!(reloaded_open, Some(open_only));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+async fn macos_dictionary_panel_toggles_backend_and_matches_search(cx: &mut TestAppContext) {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-settings-macos-dict-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+    let id = ProviderId("macos_dictionary");
+
+    let (handle, view, settings) = open_settings_with(
+        {
+            let config = config.clone();
+            move |cx| {
+                let providers = vec![macos_dictionary::provider_settings(config.clone(), cx)];
+                AppSettings::with_providers(config, providers, cx)
+            }
+        },
+        cx,
+    )
+    .await;
+
+    assert!(cx.update(|cx| settings.read(cx).provider_enabled(id, cx)));
+    assert!(cx.update(|cx| settings.read(cx).backend(id, cx).is_some()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    type_search(handle, &view, "dictionary", cx);
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find("provider-enabled-macos_dictionary").is_some());
+        assert!(window.try_find("macos-dictionary-open-app").is_some());
+        window.click("provider-enabled-macos_dictionary", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert!(!cx.update(|cx| settings.read(cx).provider_enabled(id, cx)));
+    assert!(cx.update(|cx| settings.read(cx).backend(id, cx).is_none()));
+    assert_eq!(
+        config.load()["translators"]["macos_dictionary"]["enabled"].as_bool(),
+        Some(false)
+    );
 
     let _ = std::fs::remove_dir_all(dir);
 }
