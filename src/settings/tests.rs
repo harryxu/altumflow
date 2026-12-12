@@ -48,10 +48,11 @@ fn type_search(
 
 #[gpui::test]
 async fn search_filters_sidebar_and_auto_selects_matching_provider(cx: &mut TestAppContext) {
-    let (handle, view, _) = open_settings(cx).await;
+    let (handle, view, settings) = open_settings(cx).await;
+    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find(("font-size", 20usize)).is_some());
+        assert!(window.try_find(font_size_slider).is_some());
         assert!(window.try_find("open-config-directory").is_some());
         assert!(window.try_find("provider-enabled-google").is_some());
         assert!(window.try_find("provider-enabled-bing").is_some());
@@ -60,7 +61,7 @@ async fn search_filters_sidebar_and_auto_selects_matching_provider(cx: &mut Test
 
     type_search(handle, &view, "bing", cx);
     cx.update_window(handle, |_, window, _| {
-        assert!(window.try_find(("font-size", 20usize)).is_none());
+        assert!(window.try_find(font_size_slider).is_none());
         assert!(window.try_find("provider-enabled-google").is_none());
         assert!(window.try_find("provider-enabled-bing").is_some());
     })
@@ -68,7 +69,7 @@ async fn search_filters_sidebar_and_auto_selects_matching_provider(cx: &mut Test
 
     type_search(handle, &view, "", cx);
     cx.update_window(handle, |_, window, _| {
-        assert!(window.try_find(("font-size", 20usize)).is_some());
+        assert!(window.try_find(font_size_slider).is_some());
         assert!(window.try_find("open-config-directory").is_some());
         assert!(window.try_find("provider-enabled-google").is_some());
         assert!(window.try_find("provider-enabled-bing").is_some());
@@ -78,7 +79,8 @@ async fn search_filters_sidebar_and_auto_selects_matching_provider(cx: &mut Test
 
 #[gpui::test]
 async fn search_filters_groups_within_general_and_google_pages(cx: &mut TestAppContext) {
-    let (handle, view, _) = open_settings(cx).await;
+    let (handle, view, settings) = open_settings(cx).await;
+    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
     })
@@ -86,14 +88,14 @@ async fn search_filters_groups_within_general_and_google_pages(cx: &mut TestAppC
 
     type_search(handle, &view, "font", cx);
     cx.update_window(handle, |_, window, _| {
-        assert!(window.try_find(("font-size", 20usize)).is_some());
+        assert!(window.try_find(font_size_slider).is_some());
         assert!(window.try_find("open-config-directory").is_some());
     })
     .unwrap();
 
     type_search(handle, &view, "folder", cx);
     cx.update_window(handle, |_, window, _| {
-        assert!(window.try_find(("font-size", 20usize)).is_none());
+        assert!(window.try_find(font_size_slider).is_none());
         assert!(window.try_find("open-config-directory").is_some());
     })
     .unwrap();
@@ -109,7 +111,8 @@ async fn search_filters_groups_within_general_and_google_pages(cx: &mut TestAppC
 
 #[gpui::test]
 async fn search_no_results_and_escape_clears_before_closing(cx: &mut TestAppContext) {
-    let (handle, view, _) = open_settings(cx).await;
+    let (handle, view, settings) = open_settings(cx).await;
+    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
     })
@@ -117,7 +120,7 @@ async fn search_no_results_and_escape_clears_before_closing(cx: &mut TestAppCont
 
     type_search(handle, &view, "zzzz-no-such-setting", cx);
     cx.update_window(handle, |_, window, cx| {
-        assert!(window.try_find(("font-size", 20usize)).is_none());
+        assert!(window.try_find(font_size_slider).is_none());
         assert!(window.try_find("provider-enabled-google").is_none());
         assert!(window.try_find("provider-enabled-bing").is_none());
         window.press("escape", cx);
@@ -127,7 +130,7 @@ async fn search_no_results_and_escape_clears_before_closing(cx: &mut TestAppCont
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
-        assert!(window.try_find(("font-size", 20usize)).is_some());
+        assert!(window.try_find(font_size_slider).is_some());
         assert!(window.try_find("provider-enabled-bing").is_some());
         window.press("escape", cx);
     })
@@ -802,10 +805,11 @@ async fn ui_theme_defaults_to_system_switches_live_and_persists(cx: &mut TestApp
     );
 
     // Search filters directly to the Theme control inside Appearance.
+    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
     type_search(handle, &view, "dark", cx);
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find("ui-theme-dark").is_some());
-        assert!(window.try_find(("font-size", 20usize)).is_none());
+        assert!(window.try_find(font_size_slider).is_none());
     })
     .unwrap();
 
@@ -888,10 +892,11 @@ async fn launch_at_login_checkbox_toggles_autostart_handles_errors_and_matches_s
     .unwrap();
 
     // Search filters directly to the Startup group and brings it into view.
+    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
     type_search(handle, &view, "login", cx);
     cx.update_window(handle, |_, window, cx| {
         assert!(window.try_find("launch-at-login").is_some());
-        assert!(window.try_find(("font-size", 20usize)).is_none());
+        assert!(window.try_find(font_size_slider).is_none());
         window.click("launch-at-login", cx);
     })
     .unwrap();
@@ -988,6 +993,73 @@ async fn show_tray_icon_checkbox_defaults_to_checked_persists_and_matches_search
     assert_eq!(
         config.load()["appearance"]["show_tray_icon"].as_bool(),
         Some(true)
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn font_size_slider_adjusts_between_16_and_32_and_persists(cx: &mut TestAppContext) {
+    use gpui::px;
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-settings-font-size-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+
+    let (handle, view, settings) = open_settings_with(
+        {
+            let config = config.clone();
+            move |cx| AppSettings::with_config(config, cx)
+        },
+        cx,
+    )
+    .await;
+
+    assert_eq!(cx.update(|cx| settings.read(cx).font_size(cx)), px(20.));
+
+    // Filter to Font size so the slider is in view, then click the center of the slider (~24 px).
+    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
+    type_search(handle, &view, "font", cx);
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find(font_size_slider).is_some());
+        window.click(font_size_slider, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let updated = cx.update(|cx| settings.read(cx).font_size(cx));
+    assert!(
+        (px(22.)..=px(26.)).contains(&updated),
+        "expected slider center click near 24px, got {updated:?}"
+    );
+    let saved = config.load()["appearance"]["font_size"]
+        .as_u64()
+        .expect("font_size saved to config.yml");
+    assert_eq!(px(saved as f32), updated);
+
+    // Persisted values anywhere in 16..=32 reload cleanly; out-of-range values fall back to 20.
+    config
+        .save_section(&["appearance"], serde_json::json!({ "font_size": 32 }))
+        .unwrap();
+    let reloaded = cx.update(|cx| cx.new(|cx| AppSettings::with_config(config.clone(), cx)));
+    assert_eq!(cx.update(|cx| reloaded.read(cx).font_size(cx)), px(32.));
+
+    config
+        .save_section(&["appearance"], serde_json::json!({ "font_size": 16 }))
+        .unwrap();
+    let reloaded_min = cx.update(|cx| cx.new(|cx| AppSettings::with_config(config.clone(), cx)));
+    assert_eq!(cx.update(|cx| reloaded_min.read(cx).font_size(cx)), px(16.));
+
+    config
+        .save_section(&["appearance"], serde_json::json!({ "font_size": 40 }))
+        .unwrap();
+    let reloaded_invalid = cx.update(|cx| cx.new(|cx| AppSettings::with_config(config.clone(), cx)));
+    assert_eq!(
+        cx.update(|cx| reloaded_invalid.read(cx).font_size(cx)),
+        px(20.)
     );
 
     let _ = std::fs::remove_dir_all(dir);

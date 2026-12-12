@@ -9,6 +9,7 @@ use gpui::{
         button::{Button, ButtonGroup, ButtonVariants},
         checkbox::Checkbox,
         group_box::{GroupBox, GroupBoxVariants},
+        slider::{Slider, SliderEvent, SliderState},
     },
     div,
     prelude::*,
@@ -76,8 +77,13 @@ impl ThemePreference {
     }
 }
 
+const MIN_FONT_SIZE: u16 = 16;
+const MAX_FONT_SIZE: u16 = 32;
 const DEFAULT_FONT_SIZE: u16 = 20;
-const FONT_SIZES: [(u16, &str); 4] = [(16, "16 px"), (20, "20 px"), (24, "24 px"), (28, "28 px")];
+
+fn clamp_font_size(value: f32) -> u16 {
+    (value.round() as u16).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+}
 
 const THEME_KEYWORDS: &[&str] = &[
     "General",
@@ -99,8 +105,7 @@ const FONT_SIZE_KEYWORDS: &[&str] = &[
     "text",
     "16 px",
     "20 px",
-    "24 px",
-    "28 px",
+    "32 px",
 ];
 
 const STARTUP_KEYWORDS: &[&str] = &[
@@ -152,6 +157,7 @@ const CONFIG_FOLDER_KEYWORDS: &[&str] = &[
 pub(super) struct GeneralSettings {
     theme: ThemePreference,
     font_size: u16,
+    font_size_slider: Entity<SliderState>,
     file: ConfigFile,
     shortcut_host: Arc<dyn GlobalShortcutHost>,
     autostart_host: Arc<dyn AutostartHost>,
@@ -185,8 +191,27 @@ impl GeneralSettings {
         let font_size = saved["appearance"]["font_size"]
             .as_u64()
             .and_then(|size| u16::try_from(size).ok())
-            .filter(|size| FONT_SIZES.iter().any(|(option, _)| option == size))
+            .filter(|size| (MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(size))
             .unwrap_or(DEFAULT_FONT_SIZE);
+        let font_size_slider = cx.new(|_| {
+            SliderState::new()
+                .min(f32::from(MIN_FONT_SIZE))
+                .max(f32::from(MAX_FONT_SIZE))
+                .step(1.0)
+                .default_value(f32::from(font_size))
+        });
+        cx.subscribe(
+            &font_size_slider,
+            |settings: &mut Self, _, event: &SliderEvent, cx| match event {
+                SliderEvent::Change(value) => {
+                    settings.preview_font_size(clamp_font_size(value.end()), cx);
+                }
+                SliderEvent::Release(value) => {
+                    settings.commit_font_size(clamp_font_size(value.end()), cx);
+                }
+            },
+        )
+        .detach();
         let launch_at_login = autostart_host.is_enabled();
         let show_tray_icon = saved["appearance"]["show_tray_icon"]
             .as_bool()
@@ -200,6 +225,7 @@ impl GeneralSettings {
         Self {
             theme,
             font_size,
+            font_size_slider,
             file,
             shortcut_host,
             autostart_host,
@@ -239,6 +265,11 @@ impl GeneralSettings {
 
     pub(super) fn font_size(&self) -> Pixels {
         px(f32::from(self.font_size))
+    }
+
+    #[cfg(test)]
+    pub(super) fn font_size_slider_id(&self) -> gpui::EntityId {
+        self.font_size_slider.entity_id()
     }
 
     pub(super) fn shortcut(&self, action: GlobalShortcutAction) -> Option<GlobalShortcut> {
@@ -407,10 +438,15 @@ impl GeneralSettings {
         cx.notify();
     }
 
-    fn select_font_size(&mut self, font_size: u16, cx: &mut Context<Self>) {
-        if self.font_size == font_size && !self.save_failed {
+    fn preview_font_size(&mut self, font_size: u16, cx: &mut Context<Self>) {
+        if self.font_size == font_size {
             return;
         }
+        self.font_size = font_size;
+        cx.notify();
+    }
+
+    fn commit_font_size(&mut self, font_size: u16, cx: &mut Context<Self>) {
         self.font_size = font_size;
         self.save_failed = self
             .file
@@ -499,6 +535,7 @@ impl GeneralSettings {
         let tray_icon_save_failed = state.tray_icon_save_failed;
         let theme_preference = state.theme;
         let size = state.font_size;
+        let font_size_slider = state.font_size_slider.clone();
         let theme_save_failed = state.theme_save_failed;
         let save_failed = state.save_failed;
         let open_directory_failed = state.open_directory_failed;
@@ -593,7 +630,6 @@ impl GeneralSettings {
             })
             .when(show_appearance, |panel| {
                 let entity_for_theme = entity.clone();
-                let entity_for_font = entity.clone();
                 panel.child(
                     GroupBox::new()
                         .id("general-appearance")
@@ -668,8 +704,20 @@ impl GeneralSettings {
                                             .gap(px(8.))
                                             .child(
                                                 div()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .child("Font size"),
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        div()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .child("Font size"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("font-size-value")
+                                                            .text_color(muted)
+                                                            .child(format!("{size} px")),
+                                                    ),
                                             )
                                             .child(
                                                 div()
@@ -677,32 +725,29 @@ impl GeneralSettings {
                                                     .child("Applies to source and translated text."),
                                             )
                                             .child(
-                                                ButtonGroup::new("font-sizes")
-                                                    .small()
-                                                    .children(FONT_SIZES.map(|(option, label)| {
-                                                        Button::new((
-                                                            "font-size",
-                                                            usize::from(option),
-                                                        ))
-                                                        .label(label)
-                                                        .accessibility_label(format!(
-                                                            "Font size {label}"
-                                                        ))
-                                                        .selected(size == option)
-                                                    }))
-                                                    .on_click(move |indices: &Vec<usize>, _, cx| {
-                                                        if let Some(&index) = indices.first() {
-                                                            entity_for_font.update(
-                                                                cx,
-                                                                |settings, cx| {
-                                                                    settings.select_font_size(
-                                                                        FONT_SIZES[index].0,
-                                                                        cx,
-                                                                    );
-                                                                },
-                                                            );
-                                                        }
-                                                    }),
+                                                div()
+                                                    .id("font-size-slider")
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(10.))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(12.))
+                                                            .text_color(muted)
+                                                            .child(format!("{MIN_FONT_SIZE} px")),
+                                                    )
+                                                    .child(
+                                                        div().flex_1().child(
+                                                            Slider::new(&font_size_slider)
+                                                                .accessibility_label("Font size"),
+                                                        ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(12.))
+                                                            .text_color(muted)
+                                                            .child(format!("{MAX_FONT_SIZE} px")),
+                                                    ),
                                             )
                                             .when(save_failed, |group| {
                                                 group.child(Alert::warning(

@@ -355,6 +355,11 @@ impl AppSettings {
         self.general.read(cx).font_size()
     }
 
+    #[cfg(test)]
+    pub(super) fn font_size_slider_id(&self, cx: &App) -> gpui::EntityId {
+        self.general.read(cx).font_size_slider_id()
+    }
+
     pub fn observe_font_size<V: 'static>(settings: &Entity<Self>, cx: &mut Context<V>) {
         let general = settings.read(cx).general.clone();
         cx.observe(&general, |_, _, cx| cx.notify()).detach();
