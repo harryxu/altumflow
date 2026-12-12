@@ -5,8 +5,10 @@ mod reorder;
 mod tests;
 mod view;
 
+#[cfg(any(target_os = "macos", test))]
+use gpui::Point;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, KeyBinding, Pixels, Point, SharedString, Size,
+    AnyWindowHandle, App, Bounds, Context, Entity, KeyBinding, Pixels, SharedString, Size,
     Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
     component::{
         IndexPath,
@@ -44,6 +46,7 @@ actions!(
 
 #[derive(Clone)]
 pub struct PopupSession {
+    #[cfg(target_os = "macos")]
     pub origin: Option<Point<Pixels>>,
     pub size: Size<Pixels>,
     pub source: Option<Language>,
@@ -53,6 +56,7 @@ pub struct PopupSession {
 impl Default for PopupSession {
     fn default() -> Self {
         Self {
+            #[cfg(target_os = "macos")]
             origin: None,
             size: size(px(520.), px(508.)),
             source: None,
@@ -61,6 +65,7 @@ impl Default for PopupSession {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn resolve_popup_bounds(
     saved_origin: Option<Point<Pixels>>,
     popup_size: Size<Pixels>,

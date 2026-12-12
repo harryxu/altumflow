@@ -109,7 +109,6 @@ impl GeneralSettings {
         px(f32::from(self.font_size))
     }
 
-    #[cfg(test)]
     pub(super) fn shortcut(&self, action: GlobalShortcutAction) -> Option<GlobalShortcut> {
         match action {
             GlobalShortcutAction::TranslateSelection => self.translate_selection,
@@ -118,13 +117,7 @@ impl GeneralSettings {
     }
 
     pub(super) fn global_shortcuts(&self) -> [(GlobalShortcutAction, Option<GlobalShortcut>); 2] {
-        [
-            (
-                GlobalShortcutAction::TranslateSelection,
-                self.translate_selection,
-            ),
-            (GlobalShortcutAction::Translate, self.translate),
-        ]
+        GlobalShortcutAction::ALL.map(|action| (action, self.shortcut(action)))
     }
 
     #[cfg(test)]
