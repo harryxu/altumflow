@@ -121,15 +121,143 @@ impl TranslationBackend for MacosDictionaryBackend {
         let Some(definition) = (self.lookup)(cleaned, &dictionary_ids) else {
             return Err(TranslationError::Runtime(NO_ENTRY_ERROR));
         };
-        let trimmed = definition.trim();
-        if trimmed.is_empty() {
+        let formatted = format_definition(&definition);
+        if formatted.is_empty() {
             return Err(TranslationError::Runtime(NO_ENTRY_ERROR));
         }
 
-        Ok(Translation {
-            text: trimmed.to_owned(),
-        })
+        Ok(Translation { text: formatted })
     }
+}
+
+pub(crate) fn format_definition(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.contains('\n') {
+        return trimmed
+            .lines()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+
+    let mut out = String::with_capacity(trimmed.len() + 64);
+    let mut rest = trimmed;
+
+    while !rest.is_empty() {
+        if !out.is_empty() && is_major_section_start(&out, rest) {
+            trim_trailing_spaces(&mut out);
+            ensure_blank_line(&mut out);
+        }
+
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+
+        if matches!(ch, '▸' | '•') {
+            trim_trailing_spaces(&mut out);
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str("  ");
+            out.push(ch);
+            rest = rest[ch.len_utf8()..].trim_start_matches(' ');
+            if !rest.is_empty() {
+                out.push(' ');
+            }
+            continue;
+        }
+
+        if ('\u{2460}'..='\u{2473}').contains(&ch) {
+            trim_trailing_spaces(&mut out);
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+            continue;
+        }
+
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+
+    out.lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
+fn trim_trailing_spaces(out: &mut String) {
+    while out.ends_with(' ') {
+        out.pop();
+    }
+}
+
+fn ensure_blank_line(out: &mut String) {
+    if out.ends_with("\n\n") {
+        return;
+    }
+    if out.ends_with('\n') {
+        out.push('\n');
+    } else {
+        out.push_str("\n\n");
+    }
+}
+
+fn is_major_section_start(out: &str, rest: &str) -> bool {
+    if !out.ends_with([' ', '\n']) {
+        return false;
+    }
+
+    const HEADINGS: &[&str] = &[
+        "PHRASES ",
+        "DERIVATIVES ",
+        "ORIGIN ",
+        "USAGE ",
+        "IDIOM ",
+        "IDIOMS ",
+        "PHRASAL VERBS ",
+    ];
+    if HEADINGS.iter().any(|heading| rest.starts_with(heading)) {
+        return true;
+    }
+
+    // Lettered part-of-speech sections like "A. noun", "B. transitive verb".
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 4
+        && (b'A'..=b'F').contains(&bytes[0])
+        && bytes[1] == b'.'
+        && bytes[2] == b' '
+    {
+        let after = &rest[3..];
+        const POS_PREFIXES: &[&str] = &[
+            "noun",
+            "verb",
+            "transitive",
+            "intransitive",
+            "adjective",
+            "adverb",
+            "preposition",
+            "conjunction",
+            "pronoun",
+            "exclamation",
+            "determiner",
+            "abbreviation",
+            "idiom",
+            "prefix",
+            "suffix",
+            "modal",
+            "auxiliary",
+        ];
+        return POS_PREFIXES.iter().any(|pos| after.starts_with(pos));
+    }
+
+    false
 }
 
 pub(crate) fn dictionary_ids_for_pair(
@@ -420,6 +548,36 @@ mod tests {
 
         let unsupported = dictionary_ids_for_pair(Some(Language::Chinese), Language::German, "中文");
         assert!(unsupported.is_empty());
+    }
+
+    #[test]
+    fn formats_flat_dictionary_definitions_into_readable_paragraphs() {
+        let raw = "test | BrE tɛst, AmE tɛst | A. noun ① (examination, trial) 试验 shìyàn▸ to carry out a test 进行试验▸ a blood test 验血 ② (evaluation) 测验 cèyàn▸ an IQ test 智商测验 B. transitive verb ① 测试 cèshì PHRASES put to the test 经受考验";
+        assert_eq!(
+            format_definition(raw),
+            concat!(
+                "test | BrE tɛst, AmE tɛst |\n\n",
+                "A. noun\n",
+                "① (examination, trial) 试验 shìyàn\n",
+                "  ▸ to carry out a test 进行试验\n",
+                "  ▸ a blood test 验血\n",
+                "② (evaluation) 测验 cèyàn\n",
+                "  ▸ an IQ test 智商测验\n\n",
+                "B. transitive verb\n",
+                "① 测试 cèshì\n\n",
+                "PHRASES put to the test 经受考验"
+            )
+        );
+
+        let zh = "中文 Zhōnɡwén noun Chinese language▸ 学习中文 study Chinese ▸ 中文书刊 Chinese books and magazines";
+        assert_eq!(
+            format_definition(zh),
+            concat!(
+                "中文 Zhōnɡwén noun Chinese language\n",
+                "  ▸ 学习中文 study Chinese\n",
+                "  ▸ 中文书刊 Chinese books and magazines"
+            )
+        );
     }
 
     #[test]
