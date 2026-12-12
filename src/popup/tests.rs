@@ -784,27 +784,79 @@ async fn macos_popup_hides_top_right_close_button(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn resolves_saved_popup_origin_when_visible_and_centers_when_offscreen() {
-    use gpui::{Bounds, point, px, size};
+fn resolves_saved_popup_placement_across_multiple_displays() {
+    use gpui::{Bounds, DisplayId, point, px, size};
 
     let popup_size = size(px(520.), px(508.));
-    let displays = [Bounds::new(point(px(0.), px(0.)), size(px(1440.), px(900.)))];
-    let centered = Bounds::new(point(px(460.), px(196.)), popup_size);
+    let external = DisplayId::new(1);
+    let builtin = DisplayId::new(2);
+    let disconnected = DisplayId::new(3);
+    // GPUI reports each macOS display's bounds in display-local coordinates.
+    let displays = [
+        (external, Bounds::new(point(px(0.), px(0.)), size(px(2560.), px(1440.)))),
+        (builtin, Bounds::new(point(px(0.), px(0.)), size(px(1512.), px(982.)))),
+    ];
+    let fallback_centered = Bounds::new(point(px(496.), px(237.)), popup_size);
 
     assert_eq!(
-        super::resolve_popup_bounds(None, popup_size, &displays, centered),
-        centered
+        super::resolve_popup_placement(None, popup_size, &displays, Some(builtin), fallback_centered),
+        super::PopupPlacement {
+            display_id: Some(builtin),
+            bounds: fallback_centered,
+        }
     );
 
-    let visible = point(px(180.), px(120.));
+    let saved_on_builtin = super::SavedPopupPosition {
+        display_id: builtin,
+        origin: point(px(180.), px(120.)),
+    };
     assert_eq!(
-        super::resolve_popup_bounds(Some(visible), popup_size, &displays, centered),
-        Bounds::new(visible, popup_size)
+        super::resolve_popup_placement(
+            Some(saved_on_builtin),
+            popup_size,
+            &displays,
+            Some(external),
+            fallback_centered,
+        ),
+        super::PopupPlacement {
+            display_id: Some(builtin),
+            bounds: Bounds::new(saved_on_builtin.origin, popup_size),
+        }
     );
 
-    let offscreen = point(px(2000.), px(120.));
+    let saved_on_disconnected = super::SavedPopupPosition {
+        display_id: disconnected,
+        origin: point(px(180.), px(120.)),
+    };
     assert_eq!(
-        super::resolve_popup_bounds(Some(offscreen), popup_size, &displays, centered),
-        centered
+        super::resolve_popup_placement(
+            Some(saved_on_disconnected),
+            popup_size,
+            &displays,
+            Some(builtin),
+            fallback_centered,
+        ),
+        super::PopupPlacement {
+            display_id: Some(builtin),
+            bounds: fallback_centered,
+        }
+    );
+
+    let offscreen_on_builtin = super::SavedPopupPosition {
+        display_id: builtin,
+        origin: point(px(2000.), px(120.)),
+    };
+    assert_eq!(
+        super::resolve_popup_placement(
+            Some(offscreen_on_builtin),
+            popup_size,
+            &displays,
+            Some(builtin),
+            fallback_centered,
+        ),
+        super::PopupPlacement {
+            display_id: Some(builtin),
+            bounds: fallback_centered,
+        }
     );
 }

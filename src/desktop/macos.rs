@@ -60,6 +60,10 @@ pub fn focus_popup() -> bool {
     window::focus_popup()
 }
 
+pub fn active_display_id() -> Option<gpui::DisplayId> {
+    window::active_display_id()
+}
+
 pub fn set_dock_visible(visible: bool) {
     window::set_dock_visible(visible);
 }

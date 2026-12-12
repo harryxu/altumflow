@@ -47,7 +47,7 @@ fn bing_fixture(
     let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let endpoint = format!("http://{}/translator", server.local_addr().unwrap());
     let worker = thread::spawn(move || {
-        let (mut stream, _) = server.accept().unwrap();
+        let mut stream = http::accept_with_timeout(&server, Duration::from_secs(5));
         assert_eq!(request(&mut stream).0, "GET /translator HTTP/1.1");
         reply(
             &mut stream,
@@ -55,7 +55,7 @@ fn bing_fixture(
         );
         drop(stream);
 
-        let (mut stream, _) = server.accept().unwrap();
+        let mut stream = http::accept_with_timeout(&server, Duration::from_secs(5));
         let (line, body) = request(&mut stream);
         let query = line
             .strip_prefix("POST /ttranslatev3?")

@@ -1,10 +1,12 @@
 use anyhow::{Result, bail};
 use dispatch2::DispatchQueue;
+use gpui::DisplayId;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSFloatingWindowLevel, NSNormalWindowLevel,
-    NSWindow, NSWindowCollectionBehavior, NSWindowLevel,
+    NSApplication, NSApplicationActivationPolicy, NSEvent, NSFloatingWindowLevel,
+    NSNormalWindowLevel, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWindowLevel,
 };
+use objc2_foundation::{NSNumber, ns_string};
 
 const POPUP_WINDOW_TITLE: &str = "Altumflow";
 
@@ -95,6 +97,63 @@ pub(super) fn focus_popup() -> bool {
     })
 }
 
+fn display_id_for_screen(screen: &NSScreen) -> Option<u32> {
+    let description = screen.deviceDescription();
+    let value = description.objectForKey(ns_string!("NSScreenNumber"))?;
+    let number = value.downcast_ref::<NSNumber>()?;
+    Some(number.unsignedIntValue())
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScreenFrame {
+    pub(crate) display_id: u32,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+}
+
+pub(crate) fn display_at_point(point: (f64, f64), screens: &[ScreenFrame]) -> Option<u32> {
+    let (px, py) = point;
+    screens
+        .iter()
+        .find(|screen| {
+            px >= screen.x
+                && px < screen.x + screen.width
+                && py >= screen.y
+                && py < screen.y + screen.height
+        })
+        .or_else(|| {
+            screens.iter().find(|screen| {
+                px >= screen.x
+                    && px <= screen.x + screen.width
+                    && py >= screen.y
+                    && py <= screen.y + screen.height
+            })
+        })
+        .map(|screen| screen.display_id)
+}
+
+pub(super) fn active_display_id() -> Option<DisplayId> {
+    let mtm = MainThreadMarker::new()?;
+    let mouse = NSEvent::mouseLocation();
+    let screens: Vec<_> = NSScreen::screens(mtm)
+        .iter()
+        .filter_map(|screen| {
+            let display_id = display_id_for_screen(&screen)?;
+            let frame = screen.frame();
+            Some(ScreenFrame {
+                display_id,
+                x: frame.origin.x,
+                y: frame.origin.y,
+                width: frame.size.width,
+                height: frame.size.height,
+            })
+        })
+        .collect();
+    display_at_point((mouse.x, mouse.y), &screens).map(|id| DisplayId::new(u64::from(id)))
+}
+
 #[cfg(test)]
 mod tests {
     use objc2_app_kit::{
@@ -144,5 +203,34 @@ mod tests {
             activation_policy_for_dock(false),
             NSApplicationActivationPolicy::Accessory
         );
+    }
+
+    #[test]
+    fn finds_display_containing_cursor_across_multiple_monitors() {
+        // Primary external display at (0, 0) and built-in display to its left.
+        let screens = [
+            ScreenFrame {
+                display_id: 1,
+                x: 0.0,
+                y: 0.0,
+                width: 2560.0,
+                height: 1440.0,
+            },
+            ScreenFrame {
+                display_id: 2,
+                x: -1512.0,
+                y: 0.0,
+                width: 1512.0,
+                height: 982.0,
+            },
+        ];
+
+        assert_eq!(display_at_point((1200.0, 700.0), &screens), Some(1));
+        assert_eq!(display_at_point((-800.0, 500.0), &screens), Some(2));
+        // Shared seam belongs to the display whose left edge starts at x = 0.
+        assert_eq!(display_at_point((0.0, 500.0), &screens), Some(1));
+        // Inclusive fallback handles a cursor clamped to the outer right/top edge.
+        assert_eq!(display_at_point((2560.0, 1440.0), &screens), Some(1));
+        assert_eq!(display_at_point((3000.0, 500.0), &screens), None);
     }
 }

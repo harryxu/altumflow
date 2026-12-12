@@ -52,3 +52,35 @@ pub(super) fn request(endpoint: &str, config: &str) -> Result<(Vec<u8>, [u8; 3])
     body.truncate(status_offset);
     Ok((body, status))
 }
+
+#[cfg(test)]
+pub(super) fn accept_with_timeout(
+    server: &std::net::TcpListener,
+    timeout: std::time::Duration,
+) -> std::net::TcpStream {
+    use std::{
+        io::ErrorKind,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    server.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + timeout;
+    loop {
+        match server.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(timeout)).unwrap();
+                return stream;
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "mock HTTP server timed out waiting for connection after {timeout:?}"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("mock HTTP server failed to accept connection: {error}"),
+        }
+    }
+}

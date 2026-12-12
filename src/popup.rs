@@ -6,7 +6,7 @@ mod tests;
 mod view;
 
 #[cfg(any(target_os = "macos", test))]
-use gpui::Point;
+use gpui::{DisplayId, Point};
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, KeyBinding, Pixels, SharedString, Size,
     Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
@@ -44,10 +44,17 @@ actions!(
     ]
 );
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SavedPopupPosition {
+    pub display_id: DisplayId,
+    pub origin: Point<Pixels>,
+}
+
 #[derive(Clone)]
 pub struct PopupSession {
     #[cfg(target_os = "macos")]
-    pub origin: Option<Point<Pixels>>,
+    pub position: Option<SavedPopupPosition>,
     pub size: Size<Pixels>,
     pub source: Option<Language>,
     pub target: Language,
@@ -57,7 +64,7 @@ impl Default for PopupSession {
     fn default() -> Self {
         Self {
             #[cfg(target_os = "macos")]
-            origin: None,
+            position: None,
             size: size(px(520.), px(508.)),
             source: None,
             target: Language::Chinese,
@@ -66,18 +73,35 @@ impl Default for PopupSession {
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn resolve_popup_bounds(
-    saved_origin: Option<Point<Pixels>>,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PopupPlacement {
+    pub(crate) display_id: Option<DisplayId>,
+    pub(crate) bounds: Bounds<Pixels>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn resolve_popup_placement(
+    saved: Option<SavedPopupPosition>,
     popup_size: Size<Pixels>,
-    displays: &[Bounds<Pixels>],
-    centered: Bounds<Pixels>,
-) -> Bounds<Pixels> {
-    let Some(origin) = saved_origin else {
-        return centered;
-    };
-    let candidate = Bounds::new(origin, popup_size);
-    let visible = displays.iter().any(|display| display.intersects(&candidate));
-    if visible { candidate } else { centered }
+    displays: &[(DisplayId, Bounds<Pixels>)],
+    fallback_display: Option<DisplayId>,
+    fallback_centered: Bounds<Pixels>,
+) -> PopupPlacement {
+    if let Some(saved) = saved
+        && let Some((_, display_bounds)) = displays.iter().find(|(id, _)| *id == saved.display_id)
+    {
+        let candidate = Bounds::new(saved.origin, popup_size);
+        if display_bounds.intersects(&candidate) {
+            return PopupPlacement {
+                display_id: Some(saved.display_id),
+                bounds: candidate,
+            };
+        }
+    }
+    PopupPlacement {
+        display_id: fallback_display,
+        bounds: fallback_centered,
+    }
 }
 
 type LanguageSelect = SelectState<SearchableVec<SelectOption<Option<Language>>>>;
@@ -131,16 +155,30 @@ impl Popup {
         cx: &mut App,
     ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Self>)>> {
         let popup_size = session.borrow().size;
-        let centered = Bounds::centered(None, popup_size, cx);
         #[cfg(target_os = "macos")]
-        let bounds = {
-            let displays: Vec<_> = cx.displays().into_iter().map(|d| d.bounds()).collect();
-            resolve_popup_bounds(session.borrow().origin, popup_size, &displays, centered)
+        let (display_id, bounds) = {
+            let displays: Vec<_> = cx
+                .displays()
+                .into_iter()
+                .map(|d| (d.id(), d.bounds()))
+                .collect();
+            let fallback_display = crate::desktop::active_display_id()
+                .filter(|id| displays.iter().any(|(display_id, _)| display_id == id));
+            let fallback_centered = Bounds::centered(fallback_display, popup_size, cx);
+            let placement = resolve_popup_placement(
+                session.borrow().position,
+                popup_size,
+                &displays,
+                fallback_display,
+                fallback_centered,
+            );
+            (placement.display_id, placement.bounds)
         };
         #[cfg(not(target_os = "macos"))]
-        let bounds = centered;
+        let (display_id, bounds) = (None, Bounds::centered(None, popup_size, cx));
         gpui::open_window(
             WindowOptions {
+                display_id,
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some("Altumflow".into()),
@@ -209,20 +247,39 @@ impl Popup {
                     cx.observe(&settings, |_, _, cx| cx.notify()).detach();
                     AppSettings::observe_font_size(&settings, cx);
                     let session_for_bounds = session.clone();
-                    cx.observe_window_bounds(window, move |_, window, _| {
+                    cx.observe_window_bounds(window, move |_, window, cx| {
                         let viewport = window.viewport_size();
                         let insets = window_paddings(window);
                         let mut session = session_for_bounds.borrow_mut();
                         #[cfg(target_os = "macos")]
-                        {
-                            session.origin = Some(window.bounds().origin);
+                        if let Some(display) = window.display(cx) {
+                            session.position = Some(SavedPopupPosition {
+                                display_id: display.id(),
+                                origin: window.bounds().origin,
+                            });
                         }
+                        #[cfg(not(target_os = "macos"))]
+                        let _ = cx;
                         session.size = size(
                             viewport.width - insets.left - insets.right,
                             viewport.height - insets.top - insets.bottom,
                         );
                     })
                     .detach();
+                    #[cfg(target_os = "macos")]
+                    {
+                        let session_for_display = session.clone();
+                        cx.observe_window_display(window, move |_, window, cx| {
+                            if let Some(display) = window.display(cx) {
+                                session_for_display.borrow_mut().position =
+                                    Some(SavedPopupPosition {
+                                        display_id: display.id(),
+                                        origin: window.bounds().origin,
+                                    });
+                            }
+                        })
+                        .detach();
+                    }
                     if !host.manages_dismiss_and_pin_on_open() {
                         let mut has_focused = window.is_window_active();
                         let mut restore_pin = initial_pinned;

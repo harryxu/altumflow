@@ -17,10 +17,7 @@ fn google_fixture(
         server.local_addr().unwrap()
     );
     let response = thread::spawn(move || {
-        let (mut connection, _) = server.accept().unwrap();
-        connection
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
+        let mut connection = http::accept_with_timeout(&server, Duration::from_secs(5));
         let mut request = BufReader::new(&mut connection);
         let mut line = String::new();
         request.read_line(&mut line).unwrap();
@@ -90,13 +87,13 @@ fn google_reports_a_quota_error_for_a_rate_limited_request() {
         r#"{"error":{"code":403,"message":"User Rate Limit Exceeded"}}"#,
     );
     let result = backend.translate("bonjour", Some(Language::French), Language::English);
-    response.join().unwrap();
     assert_eq!(
         result.err(),
         Some(crate::translation::TranslationError::Runtime(
             "Google's translation quota or rate limit was reached."
         ))
     );
+    response.join().unwrap();
 }
 
 #[test]
@@ -104,10 +101,7 @@ fn free_mode_sends_an_encoded_request_without_a_key_and_combines_segments() {
     let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let endpoint = format!("http://{}/translate_a/single", server.local_addr().unwrap());
     let response = thread::spawn(move || {
-        let (mut connection, _) = server.accept().unwrap();
-        connection
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
+        let mut connection = http::accept_with_timeout(&server, Duration::from_secs(5));
         let mut request = BufReader::new(&mut connection);
         let mut first_line = String::new();
         request.read_line(&mut first_line).unwrap();
@@ -131,10 +125,11 @@ fn free_mode_sends_an_encoded_request_without_a_key_and_combines_segments() {
         .unwrap();
     });
 
-    let translated =
-        FreeGoogleBackend { endpoint }.translate("Hello & 雪\nworld?", None, Language::Chinese);
+    let translated = FreeGoogleBackend { endpoint }
+        .translate("Hello & 雪\nworld?", None, Language::Chinese)
+        .unwrap();
+    assert_eq!(translated.text, "你好。世界？");
     response.join().unwrap();
-    assert_eq!(translated.unwrap().text, "你好。世界？");
 }
 
 #[test]

@@ -26,6 +26,8 @@ pub use platform::{
     shutdown_shortcuts, shutdown_tray, start_shortcuts, start_tray, system_popup_host,
     system_shortcut_host,
 };
+#[cfg(target_os = "macos")]
+pub use platform::active_display_id;
 
 pub const APP_ID: &str = "io.github.harryxu.Altumflow";
 
