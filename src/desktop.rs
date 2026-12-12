@@ -14,6 +14,7 @@ use async_channel::Sender;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod shortcut;
 
 #[cfg(target_os = "linux")]
 use linux as platform;
@@ -21,8 +22,8 @@ use linux as platform;
 use macos as platform;
 
 pub use platform::{
-    Selection, cleanup_popup, focus_popup, prepare_popup, register_shortcut, shutdown_tray,
-    start_tray, system_popup_host,
+    Selection, cleanup_popup, focus_popup, prepare_popup, register_shortcut, shutdown_shortcuts,
+    shutdown_tray, start_shortcuts, start_tray, system_popup_host, system_shortcut_host,
 };
 
 pub const APP_ID: &str = "io.github.harryxu.Altumflow";

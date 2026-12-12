@@ -16,7 +16,32 @@ pub mod tray;
 
 pub use selection::Selection;
 
-use super::{APP_ID, Command, PopupHost};
+use super::{
+    APP_ID, Command, PopupHost,
+    shortcut::{GlobalShortcut, GlobalShortcutHost},
+};
+
+struct UnsupportedShortcutHost;
+
+impl GlobalShortcutHost for UnsupportedShortcutHost {
+    fn supports_in_app_binding(&self) -> bool {
+        false
+    }
+
+    fn set_translate_selection(&self, _shortcut: Option<GlobalShortcut>) -> Result<()> {
+        bail!("In-app global shortcut binding is not supported on this Linux desktop")
+    }
+
+    fn set_paused(&self, _paused: bool) {}
+}
+
+pub fn system_shortcut_host() -> Arc<dyn GlobalShortcutHost> {
+    Arc::new(UnsupportedShortcutHost)
+}
+
+pub fn start_shortcuts(_sender: Sender<Command>, _initial: Option<GlobalShortcut>) {}
+
+pub fn shutdown_shortcuts() {}
 
 const SHORTCUT_ID: &str = "translate-selection";
 

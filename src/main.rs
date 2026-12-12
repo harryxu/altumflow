@@ -101,6 +101,8 @@ fn main() -> Result<()> {
             Popup::bind_keys(cx);
             settings::bind_keys(cx);
             let settings = cx.new(AppSettings::load);
+            let initial_shortcut = settings.read(cx).translate_selection_shortcut(cx);
+            desktop::start_shortcuts(sender.clone(), initial_shortcut);
             desktop::start_tray(sender, cx);
             let auto_dismiss =
                 env::var_os("ALTUMFLOW_KEEP_POPUP_OPEN").as_deref() != Some("1".as_ref());
@@ -137,7 +139,10 @@ fn main() -> Result<()> {
                             continue;
                         }
                         Command::Quit => {
-                            cx.update(|_| desktop::shutdown_tray());
+                            cx.update(|_| {
+                                desktop::shutdown_shortcuts();
+                                desktop::shutdown_tray();
+                            });
                             cx.background_executor()
                                 .spawn(async { desktop::cleanup_popup() })
                                 .await;

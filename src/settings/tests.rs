@@ -455,3 +455,164 @@ async fn macos_cmd_w_closes_settings_window(cx: &mut TestAppContext) {
 
     assert!(cx.update_window(handle, |_, _, _| ()).is_err());
 }
+
+#[derive(Default)]
+struct FakeShortcutHost {
+    state: std::sync::Mutex<FakeShortcutState>,
+}
+
+#[derive(Default)]
+struct FakeShortcutState {
+    last: Option<Option<crate::desktop::shortcut::GlobalShortcut>>,
+    paused: bool,
+    fail_next: bool,
+}
+
+impl crate::desktop::shortcut::GlobalShortcutHost for FakeShortcutHost {
+    fn supports_in_app_binding(&self) -> bool {
+        true
+    }
+
+    fn set_translate_selection(
+        &self,
+        shortcut: Option<crate::desktop::shortcut::GlobalShortcut>,
+    ) -> anyhow::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if state.fail_next {
+            state.fail_next = false;
+            anyhow::bail!("Shortcut already in use");
+        }
+        state.last = Some(shortcut);
+        Ok(())
+    }
+
+    fn set_paused(&self, paused: bool) {
+        self.state.lock().unwrap().paused = paused;
+    }
+}
+
+#[gpui::test]
+async fn shortcut_recorder_updates_persists_clears_and_rolls_back_on_error(
+    cx: &mut TestAppContext,
+) {
+    use crate::desktop::shortcut::GlobalShortcut;
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-settings-shortcut-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+    let host = Arc::new(FakeShortcutHost::default());
+
+    let (handle, view, settings) = open_settings_with(
+        {
+            let config = config.clone();
+            let host = host.clone();
+            move |cx| AppSettings::with_providers_and_shortcut_host(config, vec![], host, cx)
+        },
+        cx,
+    )
+    .await;
+
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).translate_selection_shortcut(cx)),
+        Some(GlobalShortcut::default_macos())
+    );
+
+    // Search matches the shortcut group.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    type_search(handle, &view, "shortcut", cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("shortcut-recorder-translate-selection").is_some());
+    })
+    .unwrap();
+    type_search(handle, &view, "", cx);
+
+    // Clicking recorder pauses global shortcuts; Escape cancels without closing Settings.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("shortcut-recorder-translate-selection", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert!(host.state.lock().unwrap().paused);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("escape", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!host.state.lock().unwrap().paused);
+    assert!(cx.update_window(handle, |_, _, _| ()).is_ok());
+
+    // Recording a new shortcut updates host and persists to config.yml.
+    let expected = GlobalShortcut::parse("cmd+shift+s").unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.click("shortcut-recorder-translate-selection", cx);
+        window.render_frame(cx);
+        window.press("cmd-shift-s", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!host.state.lock().unwrap().paused);
+    assert_eq!(host.state.lock().unwrap().last, Some(Some(expected)));
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).translate_selection_shortcut(cx)),
+        Some(expected)
+    );
+    assert_eq!(
+        config.load()["macos"]["shortcuts"]["translate_selection"].as_str(),
+        Some("shift+cmd+s")
+    );
+
+    // Failed registration rolls back and shows an inline warning.
+    host.state.lock().unwrap().fail_next = true;
+    cx.update_window(handle, |_, window, cx| {
+        window.click("shortcut-recorder-translate-selection", cx);
+        window.render_frame(cx);
+        window.press("ctrl-alt-d", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).shortcut_error(cx).map(str::to_owned))
+            .as_deref(),
+        Some("Shortcut already in use")
+    );
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).translate_selection_shortcut(cx)),
+        Some(expected)
+    );
+
+    // Clearing removes the binding and persists explicit empty state across reload.
+    cx.update_window(handle, |_, window, cx| {
+        window.click("shortcut-clear-translate-selection", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(host.state.lock().unwrap().last, Some(None));
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).translate_selection_shortcut(cx)),
+        None
+    );
+
+    let reloaded = cx.update(|cx| {
+        let reloaded = cx.new(|cx| {
+            AppSettings::with_providers_and_shortcut_host(config.clone(), vec![], host.clone(), cx)
+        });
+        reloaded.read(cx).translate_selection_shortcut(cx)
+    });
+    assert_eq!(reloaded, None);
+
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -28,6 +28,10 @@ use gpui::{
 };
 
 use crate::{
+    desktop::{
+        self,
+        shortcut::{GlobalShortcut, GlobalShortcutHost},
+    },
     translation::{ProviderId, TranslationBackend, TranslationProvider},
     ui::{follow_system_appearance, provider_title, window_title},
 };
@@ -132,6 +136,20 @@ impl AppSettings {
         providers: Vec<Rc<dyn ProviderSettings>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::with_providers_and_shortcut_host(
+            config,
+            providers,
+            desktop::system_shortcut_host(),
+            cx,
+        )
+    }
+
+    pub(crate) fn with_providers_and_shortcut_host(
+        config: ConfigFile,
+        providers: Vec<Rc<dyn ProviderSettings>>,
+        shortcut_host: Arc<dyn GlobalShortcutHost>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let providers = apply_saved_order(&config, providers);
         let saved = config.load();
         let mut expanded_providers = HashMap::new();
@@ -146,13 +164,22 @@ impl AppSettings {
             provider.subscribe_changes(cx);
         }
         Self {
-            general: cx.new(|_| GeneralSettings::load(config.clone())),
+            general: cx.new(|cx| GeneralSettings::load(config.clone(), shortcut_host, cx)),
             config,
             providers,
             expanded_providers,
             popup_pinned,
             window: Rc::default(),
         }
+    }
+
+    pub fn translate_selection_shortcut(&self, cx: &App) -> Option<GlobalShortcut> {
+        self.general.read(cx).translate_selection_shortcut()
+    }
+
+    #[cfg(test)]
+    pub(super) fn shortcut_error<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        self.general.read(cx).shortcut_error()
     }
 
     pub fn popup_pinned(&self) -> bool {
@@ -619,8 +646,17 @@ impl Render for SettingsWindow {
             .flex_col()
             .text_size(px(14.))
             .line_height(px(21.))
-            .on_action(|_: &CloseSettingsWindow, window, _| window.remove_window())
+            .on_action(cx.listener(|view, _: &CloseSettingsWindow, window, cx| {
+                view.general
+                    .update(cx, |general, cx| general.cancel_recording_shortcut(cx));
+                window.remove_window();
+            }))
             .on_action(cx.listener(|view, _: &CloseSettings, window, cx| {
+                if view.general.read(cx).is_recording_shortcut() {
+                    view.general
+                        .update(cx, |general, cx| general.cancel_recording_shortcut(cx));
+                    return;
+                }
                 if !view.search_input.read(cx).value().is_empty() {
                     view.search_input
                         .update(cx, |input, cx| input.clean(window, cx));

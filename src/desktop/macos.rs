@@ -1,9 +1,18 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 use anyhow::{Result, bail};
 use async_channel::Sender;
 
-use super::{Command, PopupHost};
+use super::{
+    Command, PopupHost,
+    shortcut::{GlobalShortcut, GlobalShortcutHost},
+};
+
+pub mod shortcut;
+pub mod tray;
 
 #[derive(Default)]
 pub struct Selection;
@@ -14,7 +23,24 @@ impl Selection {
     }
 }
 
-pub mod tray;
+fn shared_shortcut_host() -> &'static Arc<shortcut::MacosShortcutHost> {
+    static HOST: OnceLock<Arc<shortcut::MacosShortcutHost>> = OnceLock::new();
+    HOST.get_or_init(shortcut::MacosShortcutHost::new)
+}
+
+pub fn system_shortcut_host() -> Arc<dyn GlobalShortcutHost> {
+    shared_shortcut_host().clone()
+}
+
+pub fn start_shortcuts(sender: Sender<Command>, initial: Option<GlobalShortcut>) {
+    if let Err(error) = shared_shortcut_host().install(sender, initial) {
+        eprintln!("Could not register the macOS global shortcut. {error:#}");
+    }
+}
+
+pub fn shutdown_shortcuts() {
+    shared_shortcut_host().shutdown();
+}
 
 pub fn system_popup_host() -> Arc<dyn PopupHost> {
     Arc::new(SystemPopupHost)
