@@ -7,6 +7,7 @@ use gpui::{
         ActiveTheme, IconName, Sizable, ThemeMode,
         alert::Alert,
         button::{Button, ButtonGroup, ButtonVariants},
+        checkbox::Checkbox,
         group_box::{GroupBox, GroupBoxVariants},
     },
     div,
@@ -15,8 +16,11 @@ use gpui::{
 };
 
 use crate::{
-    desktop::shortcut::{
-        GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost, ShortcutModifiers,
+    desktop::{
+        AutostartHost,
+        shortcut::{
+            GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost, ShortcutModifiers,
+        },
     },
     ui::apply_theme_mode,
 };
@@ -99,6 +103,17 @@ const FONT_SIZE_KEYWORDS: &[&str] = &[
     "28 px",
 ];
 
+const STARTUP_KEYWORDS: &[&str] = &[
+    "General",
+    "Startup",
+    "Launch at login",
+    "Start at login",
+    "Autostart",
+    "Auto start",
+    "Boot",
+    "Start Altumflow automatically when you sign in.",
+];
+
 const SHORTCUT_KEYWORDS: &[&str] = &[
     "General",
     "Global shortcuts",
@@ -127,6 +142,9 @@ pub(super) struct GeneralSettings {
     font_size: u16,
     file: ConfigFile,
     shortcut_host: Arc<dyn GlobalShortcutHost>,
+    autostart_host: Arc<dyn AutostartHost>,
+    launch_at_login: bool,
+    autostart_error: Option<String>,
     translate_selection: Option<GlobalShortcut>,
     translate: Option<GlobalShortcut>,
     recording_shortcut: Option<GlobalShortcutAction>,
@@ -142,6 +160,7 @@ impl GeneralSettings {
     pub(super) fn load(
         file: ConfigFile,
         shortcut_host: Arc<dyn GlobalShortcutHost>,
+        autostart_host: Arc<dyn AutostartHost>,
         cx: &mut Context<Self>,
     ) -> Self {
         let saved = file.load();
@@ -154,6 +173,7 @@ impl GeneralSettings {
             .and_then(|size| u16::try_from(size).ok())
             .filter(|size| FONT_SIZES.iter().any(|(option, _)| option == size))
             .unwrap_or(DEFAULT_FONT_SIZE);
+        let launch_at_login = autostart_host.is_enabled();
         let translate_selection = load_shortcut(
             &saved,
             GlobalShortcutAction::TranslateSelection,
@@ -165,6 +185,9 @@ impl GeneralSettings {
             font_size,
             file,
             shortcut_host,
+            autostart_host,
+            launch_at_login,
+            autostart_error: None,
             translate_selection,
             translate,
             recording_shortcut: None,
@@ -175,6 +198,16 @@ impl GeneralSettings {
             save_failed: false,
             open_directory_failed: false,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn launch_at_login(&self) -> bool {
+        self.launch_at_login
+    }
+
+    #[cfg(test)]
+    pub(super) fn autostart_error(&self) -> Option<&str> {
+        self.autostart_error.as_deref()
     }
 
     pub(super) fn theme(&self) -> ThemePreference {
@@ -297,6 +330,22 @@ impl GeneralSettings {
         cx.notify();
     }
 
+    fn set_launch_at_login(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.launch_at_login == enabled && self.autostart_error.is_none() {
+            return;
+        }
+        match self.autostart_host.set_enabled(enabled) {
+            Ok(()) => {
+                self.launch_at_login = enabled;
+                self.autostart_error = None;
+            }
+            Err(error) => {
+                self.autostart_error = Some(error.to_string());
+            }
+        }
+        cx.notify();
+    }
+
     fn select_theme(
         &mut self,
         theme: ThemePreference,
@@ -352,10 +401,15 @@ impl GeneralSettings {
     }
 
     pub(super) fn has_match(query: &str) -> bool {
-        Self::matches_theme(query)
+        Self::matches_startup(query)
+            || Self::matches_theme(query)
             || Self::matches_font_size(query)
             || Self::matches_config_folder(query)
             || Self::matches_shortcuts(query)
+    }
+
+    fn matches_startup(query: &str) -> bool {
+        matches_query(query, STARTUP_KEYWORDS)
     }
 
     fn matches_theme(query: &str) -> bool {
@@ -395,6 +449,8 @@ impl GeneralSettings {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let state = entity.read(cx);
+        let launch_at_login = state.launch_at_login;
+        let autostart_error = state.autostart_error.clone();
         let theme_preference = state.theme;
         let size = state.font_size;
         let theme_save_failed = state.theme_save_failed;
@@ -407,6 +463,7 @@ impl GeneralSettings {
         let recorder_focus = state.recorder_focus.clone();
         let shortcut_error = state.shortcut_error.clone();
         let shortcut_save_failed = state.shortcut_save_failed;
+        let show_startup = Self::matches_startup(query);
         let show_theme = Self::matches_theme(query);
         let show_font_size = Self::matches_font_size(query);
         let show_appearance = show_theme || show_font_size;
@@ -606,6 +663,40 @@ impl GeneralSettings {
                                                 ))
                                             }),
                                     )
+                                }),
+                        ),
+                )
+            })
+            .when(show_startup, |panel| {
+                let entity = entity.clone();
+                panel.child(
+                    GroupBox::new()
+                        .id("general-startup")
+                        .outline()
+                        .title("Startup")
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .child(
+                                    Checkbox::new("launch-at-login")
+                                        .checked(launch_at_login)
+                                        .label("Launch at login")
+                                        .on_click(move |checked, _, cx| {
+                                            let enabled = *checked;
+                                            entity.update(cx, |settings, cx| {
+                                                settings.set_launch_at_login(enabled, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(muted)
+                                        .child("Start Altumflow automatically when you sign in."),
+                                )
+                                .when_some(autostart_error, |group, message| {
+                                    group.child(Alert::warning("launch-at-login-error", message))
                                 }),
                         ),
                 )

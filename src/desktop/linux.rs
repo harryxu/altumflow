@@ -17,9 +17,77 @@ pub mod tray;
 pub use selection::Selection;
 
 use super::{
-    APP_ID, Command, PopupHost,
+    APP_ID, AutostartHost, Command, PopupHost,
     shortcut::{GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost},
 };
+
+struct LinuxAutostartHost {
+    desktop_path: Option<PathBuf>,
+    executable: Option<PathBuf>,
+}
+
+impl LinuxAutostartHost {
+    fn system() -> Self {
+        let desktop_path = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .map(|config| config.join("autostart").join(format!("{APP_ID}.desktop")));
+        let executable = env::var_os("APPIMAGE")
+            .map(PathBuf::from)
+            .filter(|path| !path.as_os_str().is_empty())
+            .or_else(|| env::current_exe().ok());
+        Self {
+            desktop_path,
+            executable,
+        }
+    }
+}
+
+impl AutostartHost for LinuxAutostartHost {
+    fn is_enabled(&self) -> bool {
+        self.desktop_path.as_deref().is_some_and(Path::is_file)
+    }
+
+    fn set_enabled(&self, enabled: bool) -> Result<()> {
+        let desktop_path = self
+            .desktop_path
+            .as_deref()
+            .context("Could not determine the XDG autostart directory")?;
+        if enabled {
+            let executable = self
+                .executable
+                .as_deref()
+                .context("Could not determine the Altumflow executable path")?
+                .to_str()
+                .context("The Altumflow executable path is not valid UTF-8")?;
+            let parent = desktop_path
+                .parent()
+                .context("Autostart desktop entry path has no parent directory")?;
+            fs::create_dir_all(parent)?;
+            let escaped = executable
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('$', "\\$")
+                .replace('`', "\\`");
+            let contents = format!(
+                "[Desktop Entry]\nType=Application\nName=Altumflow\nComment=Desktop translation popup\nExec=\"{escaped}\" serve\nIcon={APP_ID}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+            );
+            fs::write(desktop_path, contents)?;
+        } else {
+            match fs::remove_file(desktop_path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn system_autostart_host() -> Arc<dyn AutostartHost> {
+    Arc::new(LinuxAutostartHost::system())
+}
 
 struct UnsupportedShortcutHost;
 

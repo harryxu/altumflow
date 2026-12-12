@@ -31,7 +31,7 @@ use gpui::{
 
 use crate::{
     desktop::{
-        self,
+        self, AutostartHost,
         shortcut::{GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost},
     },
     translation::{ProviderId, TranslationBackend, TranslationProvider},
@@ -155,6 +155,22 @@ impl AppSettings {
         shortcut_host: Arc<dyn GlobalShortcutHost>,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::with_providers_and_hosts(
+            config,
+            providers,
+            shortcut_host,
+            desktop::system_autostart_host(),
+            cx,
+        )
+    }
+
+    pub(crate) fn with_providers_and_hosts(
+        config: ConfigFile,
+        providers: Vec<Rc<dyn ProviderSettings>>,
+        shortcut_host: Arc<dyn GlobalShortcutHost>,
+        autostart_host: Arc<dyn AutostartHost>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let providers = apply_saved_order(&config, providers);
         let saved = config.load();
         let mut expanded_providers = HashMap::new();
@@ -169,13 +185,25 @@ impl AppSettings {
             provider.subscribe_changes(cx);
         }
         Self {
-            general: cx.new(|cx| GeneralSettings::load(config.clone(), shortcut_host, cx)),
+            general: cx.new(|cx| {
+                GeneralSettings::load(config.clone(), shortcut_host, autostart_host, cx)
+            }),
             config,
             providers,
             expanded_providers,
             popup_pinned,
             window: Rc::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn launch_at_login(&self, cx: &App) -> bool {
+        self.general.read(cx).launch_at_login()
+    }
+
+    #[cfg(test)]
+    pub(super) fn autostart_error<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        self.general.read(cx).autostart_error()
     }
 
     pub fn global_shortcuts(&self, cx: &App) -> [(GlobalShortcutAction, Option<GlobalShortcut>); 2] {

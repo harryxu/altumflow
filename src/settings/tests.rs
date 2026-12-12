@@ -828,3 +828,104 @@ async fn ui_theme_defaults_to_system_switches_live_and_persists(cx: &mut TestApp
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn launch_at_login_checkbox_toggles_autostart_handles_errors_and_matches_search(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct FakeAutostartHost {
+        enabled: AtomicBool,
+        fail: AtomicBool,
+    }
+
+    impl crate::desktop::AutostartHost for FakeAutostartHost {
+        fn is_enabled(&self) -> bool {
+            self.enabled.load(Ordering::SeqCst)
+        }
+
+        fn set_enabled(&self, enabled: bool) -> anyhow::Result<()> {
+            if self.fail.load(Ordering::SeqCst) {
+                anyhow::bail!("permission denied");
+            }
+            self.enabled.store(enabled, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let autostart_host = Arc::new(FakeAutostartHost {
+        enabled: AtomicBool::new(false),
+        fail: AtomicBool::new(false),
+    });
+
+    let (handle, view, settings) = open_settings_with(
+        {
+            let autostart_host = autostart_host.clone();
+            move |cx| {
+                AppSettings::with_providers_and_hosts(
+                    ConfigFile::default(),
+                    vec![],
+                    crate::desktop::system_shortcut_host(),
+                    autostart_host,
+                    cx,
+                )
+            }
+        },
+        cx,
+    )
+    .await;
+
+    assert!(!cx.update(|cx| settings.read(cx).launch_at_login(cx)));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("launch-at-login").is_some());
+    })
+    .unwrap();
+
+    // Search filters directly to the Startup group and brings it into view.
+    type_search(handle, &view, "login", cx);
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find("launch-at-login").is_some());
+        assert!(window.try_find(("font-size", 20usize)).is_none());
+        window.click("launch-at-login", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert!(cx.update(|cx| settings.read(cx).launch_at_login(cx)));
+    assert!(autostart_host.enabled.load(Ordering::SeqCst));
+
+    // When the OS rejects a change, keep the current state and record the error.
+    autostart_host.fail.store(true, Ordering::SeqCst);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("launch-at-login", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| settings.read(cx).launch_at_login(cx)));
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).autostart_error(cx).map(str::to_owned)),
+        Some("permission denied".to_owned())
+    );
+
+    // Turning off succeeds once the error clears.
+    autostart_host.fail.store(false, Ordering::SeqCst);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("launch-at-login", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| settings.read(cx).launch_at_login(cx)));
+    assert_eq!(
+        cx.update(|cx| settings.read(cx).autostart_error(cx).map(str::to_owned)),
+        None
+    );
+    assert!(!autostart_host.enabled.load(Ordering::SeqCst));
+}

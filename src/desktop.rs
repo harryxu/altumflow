@@ -23,8 +23,8 @@ use macos as platform;
 
 pub use platform::{
     Selection, cleanup_popup, focus_popup, prepare_popup, register_shortcut, set_dock_visible,
-    shutdown_shortcuts, shutdown_tray, start_shortcuts, start_tray, system_popup_host,
-    system_shortcut_host,
+    shutdown_shortcuts, shutdown_tray, start_shortcuts, start_tray, system_autostart_host,
+    system_popup_host, system_shortcut_host,
 };
 #[cfg(target_os = "macos")]
 pub use platform::active_display_id;
@@ -56,6 +56,15 @@ pub trait PopupHost: Send + Sync {
     /// Applies the popup's always-on-top pin state in the desktop compositor.
     /// Call from a background executor because this may perform blocking IPC.
     fn set_pinned(&self, pinned: bool, auto_dismiss: bool) -> Result<()>;
+}
+
+/// Platform-independent seam for managing launch-at-login registration.
+pub trait AutostartHost: Send + Sync {
+    /// Returns `true` when launch-at-login is currently enabled in the OS.
+    fn is_enabled(&self) -> bool;
+
+    /// Enables or disables launch-at-login in the OS.
+    fn set_enabled(&self, enabled: bool) -> Result<()>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -7,16 +7,21 @@ use anyhow::Result;
 use async_channel::Sender;
 
 use super::{
-    Command, PopupHost,
+    AutostartHost, Command, PopupHost,
     shortcut::{GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost},
 };
 
+mod autostart;
 mod selection;
 pub mod shortcut;
 pub mod tray;
 mod window;
 
 pub use selection::Selection;
+
+pub fn system_autostart_host() -> Arc<dyn AutostartHost> {
+    autostart::system_autostart_host()
+}
 
 fn shared_shortcut_host() -> &'static Arc<shortcut::MacosShortcutHost> {
     static HOST: OnceLock<Arc<shortcut::MacosShortcutHost>> = OnceLock::new();
