@@ -4,7 +4,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use gpui::{AnyElement, App, Context, TestAppContext, Window, div, test::TestWindowExt};
+use gpui::{
+    AnyElement, App, Context, TestAppContext, Window, div, point, px,
+    test::{TestEventExt, TestWindowExt},
+};
 
 use super::*;
 use crate::{
@@ -487,7 +490,16 @@ async fn drag_reorders_providers_persists_and_preserves_translations(cx: &mut Te
         let a_y = window.find("provider-stub-a").bounds().origin.y;
         let c_y = window.find("provider-stub-c").bounds().origin.y;
         assert!(a_y < c_y);
-        assert!(window.try_find("provider-drag-stub-a").is_some());
+        assert!(window.try_find("provider-icon-stub-a").is_some());
+        assert!(window.try_find("provider-icon-stub-c").is_some());
+        assert!(window.try_find("provider-drag-stub-a").is_none());
+        assert!(window.try_find("provider-drag-stub-c").is_none());
+
+        // Hovering Stub C's header reveals its drag handle and hides its provider icon.
+        window.hover("provider-header-stub-c", cx);
+        assert!(window.try_find("provider-icon-stub-a").is_some());
+        assert!(window.try_find("provider-drag-stub-a").is_none());
+        assert!(window.try_find("provider-icon-stub-c").is_none());
         assert!(window.try_find("provider-drag-stub-c").is_some());
 
         // Clicking the drag handle without dragging must not collapse the card.
@@ -569,7 +581,92 @@ async fn single_visible_provider_hides_drag_handle(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("provider-stub-ready").is_some());
+        assert!(window.try_find("provider-icon-stub-ready").is_some());
         assert!(window.try_find("provider-drag-stub-ready").is_none());
+
+        window.hover("provider-header-stub-ready", cx);
+        assert!(window.try_find("provider-icon-stub-ready").is_some());
+        assert!(window.try_find("provider-drag-stub-ready").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+async fn header_hover_switches_provider_icon_and_drag_handle(cx: &mut TestAppContext) {
+    let stub_a = ProviderId("stub-a");
+    let stub_c = ProviderId("stub-c");
+    let providers = vec![
+        StubProviderSettings::new(stub_a, "Stub A", Arc::new(RecordingBackend::default())),
+        StubProviderSettings::new(stub_c, "Stub C", Arc::new(RecordingBackend::default())),
+    ];
+    let (handle, _, _) = open_popup_with(
+        Some(Language::English),
+        ConfigFile::default(),
+        providers,
+        cx,
+    )
+    .await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("hello", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("provider-icon-stub-a").is_some());
+        assert!(window.try_find("provider-icon-stub-c").is_some());
+        assert!(window.try_find("provider-drag-stub-a").is_none());
+        assert!(window.try_find("provider-drag-stub-c").is_none());
+
+        let header_bounds = window.find("provider-header-stub-a").bounds();
+        let icon_bounds = window.find("provider-icon-stub-a").bounds();
+
+        // Moving to the right edge of Stub A's header (chevron area) swaps its icon for the drag handle in place.
+        window.pointer_move(
+            point(
+                header_bounds.origin.x + header_bounds.size.width - px(8.),
+                header_bounds.center().y,
+            ),
+            None,
+            cx,
+        );
+        assert!(window.try_find("provider-icon-stub-a").is_none());
+        assert!(window.try_find("provider-drag-stub-a").is_some());
+        assert_eq!(window.find("provider-drag-stub-a").bounds(), icon_bounds);
+        assert_eq!(window.find("provider-header-stub-a").bounds(), header_bounds);
+        assert!(window.try_find("provider-icon-stub-c").is_some());
+        assert!(window.try_find("provider-drag-stub-c").is_none());
+
+        // Moving to Stub C's header switches the handle to Stub C and restores Stub A's icon.
+        window.hover("provider-header-stub-c", cx);
+        assert!(window.try_find("provider-icon-stub-a").is_some());
+        assert!(window.try_find("provider-drag-stub-a").is_none());
+        assert!(window.try_find("provider-icon-stub-c").is_none());
+        assert!(window.try_find("provider-drag-stub-c").is_some());
+
+        // Moving into the expanded card body below Stub C's header hides the drag handle again.
+        let card_c_bounds = window.find("provider-stub-c").bounds();
+        let header_c_bounds = window.find("provider-header-stub-c").bounds();
+        assert!(
+            card_c_bounds.origin.y + card_c_bounds.size.height
+                > header_c_bounds.origin.y + header_c_bounds.size.height + px(12.)
+        );
+        window.pointer_move(
+            point(
+                header_c_bounds.center().x,
+                card_c_bounds.origin.y + card_c_bounds.size.height - px(8.),
+            ),
+            None,
+            cx,
+        );
+        assert!(window.try_find("provider-icon-stub-a").is_some());
+        assert!(window.try_find("provider-icon-stub-c").is_some());
+        assert!(window.try_find("provider-drag-stub-a").is_none());
+        assert!(window.try_find("provider-drag-stub-c").is_none());
     })
     .unwrap();
 }

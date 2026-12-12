@@ -1,10 +1,14 @@
 use gpui::{
-    ClipboardItem, Context, DragMoveEvent, Entity, EntityId, MouseButton, Window,
+    ClipboardItem, Context, DragMoveEvent, Entity, EntityId, MouseButton, TestSupportExt as _,
+    Window,
     assets::IconName as AssetIconName,
-    base::Disableable,
+    base::{
+        Accordion as BaseAccordion, AccordionHeader as BaseAccordionHeader,
+        AccordionItem as BaseAccordionItem, AccordionPanel as BaseAccordionPanel, AccordionTrigger,
+        Disableable, LogicalStyledExt as _, MotionReveal, StyledExt as _, h_flex, spring,
+    },
     component::{
         ActiveTheme, Icon, IconName, Sizable,
-        accordion::Accordion,
         alert::Alert,
         button::{Button, ButtonVariants, Toggle, ToggleVariants},
         clipboard::Clipboard,
@@ -13,15 +17,15 @@ use gpui::{
         select::Select,
         spinner::Spinner,
     },
-    div,
+    div, percentage,
     prelude::*,
-    px,
+    px, rems,
 };
 
 use crate::{
     settings::{AppSettings, ProviderPlacement},
     translation::{MAX_SOURCE_BYTES, ProviderId, clamp_paste_str, workflow::TranslationStatus},
-    ui::provider_title,
+    ui::{provider_icon, provider_title},
 };
 
 use super::{ClosePopup, CopyTranslation, FocusNext, FocusPrevious, OpenPopupSettings, Popup};
@@ -61,7 +65,7 @@ impl Render for DraggedProviderPreview {
 }
 
 impl Render for Popup {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(started) = self.first_render.take()
             && std::env::var_os("ALTUMFLOW_TRACE").is_some()
         {
@@ -70,7 +74,7 @@ impl Render for Popup {
                 started.elapsed().as_secs_f64() * 1000.
             );
         }
-        self.content(cx)
+        self.content(window, cx)
     }
 }
 
@@ -79,65 +83,89 @@ impl Popup {
         &self,
         id: ProviderId,
         reorderable: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (expanded, text_size) = {
+            let settings = self.settings.read(cx);
+            (settings.provider_expanded(id), settings.font_size(cx))
+        };
+        let spring_control = cx.theme().motion_tokens().spring_control;
+        let progress = spring(
+            (id.as_str(), "accordion-panel"),
+            if expanded { 1. } else { 0. },
+            spring_control,
+            window,
+            cx,
+        );
+
         let theme = cx.theme();
         let settings = self.settings.read(cx);
-        let expanded = settings.provider_expanded(id);
-        let text_size = settings.font_size(cx);
         let popup_id = cx.entity_id();
         let drag_active = cx.has_active_drag();
         let is_dragged = self.drag.is_dragged(id, drag_active);
         let drop_placement = self.drag.drop_placement(id, drag_active);
 
-        let (provider_name, provider_header) = match settings.provider(id) {
-            Some(provider) => (
-                provider.name(),
-                provider_title(provider, px(16.), provider.name(), cx).into_any_element(),
-            ),
-            None => ("", div().into_any_element()),
-        };
-        let title = if reorderable {
+        let provider = settings.provider(id);
+        let provider_name = provider.map_or("", |provider| provider.name());
+        let show_drag_handle = reorderable && self.hovered_header == Some(id);
+        let leading_slot = if show_drag_handle {
             let settings_entity = self.settings.clone();
             div()
+                .id(format!("provider-drag-handle-{}", id.as_str()))
                 .flex()
+                .flex_shrink_0()
                 .items_center()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .id(format!("provider-drag-handle-{}", id.as_str()))
-                        .on_drag(
-                            DraggedProvider {
-                                popup_id,
-                                provider: id,
-                            },
-                            move |drag, _, _, cx| {
-                                cx.new(|_| DraggedProviderPreview {
-                                    settings: settings_entity.clone(),
-                                    provider: drag.provider,
-                                })
-                            },
-                        )
-                        .child(
-                            Button::new(format!("provider-drag-{}", id.as_str()))
-                                .icon(
-                                    Icon::new(AssetIconName::GripVertical)
-                                        .xsmall()
-                                        .text_color(theme.muted_foreground),
-                                )
-                                .ghost()
-                                .xsmall()
-                                .cursor_grab()
-                                .accessibility_label(format!("Reorder {provider_name}"))
-                                .tooltip("Drag to reorder")
-                                .on_click(|_, _, cx| cx.stop_propagation()),
-                        ),
+                .justify_center()
+                .size(px(20.))
+                .on_drag(
+                    DraggedProvider {
+                        popup_id,
+                        provider: id,
+                    },
+                    move |drag, _, _, cx| {
+                        cx.new(|_| DraggedProviderPreview {
+                            settings: settings_entity.clone(),
+                            provider: drag.provider,
+                        })
+                    },
                 )
-                .child(provider_header)
+                .child(
+                    Button::new(format!("provider-drag-{}", id.as_str()))
+                        .icon(
+                            Icon::new(AssetIconName::GripVertical)
+                                .xsmall()
+                                .text_color(theme.muted_foreground),
+                        )
+                        .ghost()
+                        .xsmall()
+                        .cursor_grab()
+                        .accessibility_label(format!("Reorder {provider_name}"))
+                        .tooltip("Drag to reorder")
+                        .on_click(|_, _, cx| cx.stop_propagation()),
+                )
                 .into_any_element()
         } else {
-            provider_header
+            match provider {
+                Some(provider) => div()
+                    .id(format!("provider-icon-{}", id.as_str()))
+                    .test_support()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .size(px(20.))
+                    .child(provider_icon(provider, px(16.), cx))
+                    .into_any_element(),
+                None => div().flex_shrink_0().size(px(20.)).into_any_element(),
+            }
         };
+        let title = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(leading_slot)
+            .child(provider_name);
         let content = match self.workflow.status(id) {
             TranslationStatus::Ready(_) => match self.result_views.get(&id) {
                 Some(text) => div()
@@ -192,13 +220,85 @@ impl Popup {
             TranslationStatus::Empty => div().into_any_element(),
         };
 
-        let accordion = Accordion::new(format!("provider-{}", id.as_str()))
-            .bordered(true)
+        let popup = cx.weak_entity();
+        let trigger = AccordionTrigger::new(("trigger", 0usize))
+            .open(expanded)
+            .h_flex()
+            .flex_row_dir(cx)
+            .justify_between()
+            .gap_3()
+            .font_medium()
+            .py_2()
+            .px_3()
+            .when(expanded, |this| this.text_color(theme.foreground))
+            .child(
+                h_flex()
+                    .flex_row_dir(cx)
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(title),
+            )
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .xsmall()
+                    .flex_none()
+                    .text_color(theme.muted_foreground)
+                    .rotate(percentage(if expanded { 0.5 } else { 0. })),
+            )
+            .on_change(move |open, _, window, cx| {
+                let _ = popup.update(cx, |popup, cx| {
+                    popup.set_provider_expanded(id, open, window, cx);
+                });
+            });
+
+        let header = div()
+            .id(format!("provider-header-{}", id.as_str()))
+            .test_support()
+            .w_full()
+            .when(reorderable, |header| {
+                header.on_hover(cx.listener(move |popup, hovered: &bool, _, cx| {
+                    popup.set_hovered_header(id, *hovered, cx);
+                }))
+            })
+            .child(
+                BaseAccordionHeader::new(trigger)
+                    .id(("header", 0usize))
+                    .w_full(),
+            );
+
+        let panel = BaseAccordionPanel::new()
+            .id(("panel", 0usize))
+            .open(expanded)
+            .keep_mounted(progress != 0. || cx.reduce_motion())
+            .w_full()
+            .child(MotionReveal::new(
+                format!("provider-content-{}", id.as_str()),
+                progress,
+                div().pb_2().px_3().child(content).into_any_element(),
+            ));
+
+        let accordion = BaseAccordion::new(format!("provider-{}", id.as_str()))
+            .v_flex()
+            .size_full()
+            .border_1()
+            .border_color(theme.border)
+            .rounded(theme.radius_lg)
+            .overflow_hidden()
             .bg(theme.muted)
-            .item(|item| item.title(title).open(expanded).child(content))
-            .on_toggle_click(cx.listener(move |popup, open: &[usize], window, cx| {
-                popup.set_provider_expanded(id, !open.is_empty(), window, cx);
-            }));
+            .child(
+                div().flex_1().child(
+                    BaseAccordionItem::new()
+                        .v_flex()
+                        .w_full()
+                        .bg(theme.accordion)
+                        .overflow_hidden()
+                        .text_size(rems(0.875))
+                        .child(header)
+                        .child(panel),
+                ),
+            );
 
         div()
             .id(format!("provider-card-{}", id.as_str()))
@@ -381,16 +481,27 @@ impl Popup {
             )
     }
 
-    fn results_scroll(&self, cx: &Context<Self>) -> impl IntoElement {
-        let settings = self.settings.read(cx);
-        let all_providers = settings.provider_ids();
-        let providers: Vec<ProviderId> = all_providers
-            .iter()
-            .copied()
-            .filter(|&provider| settings.backend(provider, cx).is_some())
-            .collect();
+    fn results_scroll(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (providers, any_enabled) = {
+            let settings = self.settings.read(cx);
+            let all_providers = settings.provider_ids();
+            let providers: Vec<ProviderId> = all_providers
+                .iter()
+                .copied()
+                .filter(|&provider| settings.backend(provider, cx).is_some())
+                .collect();
+            let any_enabled = all_providers
+                .iter()
+                .copied()
+                .any(|provider| settings.provider_enabled(provider, cx));
+            (providers, any_enabled)
+        };
         let no_available_providers = providers.is_empty();
         let reorderable = providers.len() > 1;
+        let mut cards = Vec::with_capacity(providers.len());
+        for provider in providers {
+            cards.push(self.provider_card(provider, reorderable, window, cx));
+        }
         div()
             .id("translation-scroll")
             .flex_1()
@@ -404,16 +515,8 @@ impl Popup {
                     .flex_col()
                     .gap(px(8.))
                     .child(self.language_bar(cx))
-                    .children(
-                        providers
-                            .into_iter()
-                            .map(|provider| self.provider_card(provider, reorderable, cx)),
-                    )
+                    .children(cards)
                     .when(no_available_providers, |content| {
-                        let any_enabled = all_providers
-                            .iter()
-                            .copied()
-                            .any(|provider| settings.provider_enabled(provider, cx));
                         content.child(self.empty_providers_notice(any_enabled, cx))
                     }),
             )
@@ -482,7 +585,7 @@ impl Popup {
             })
     }
 
-    fn content(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn content(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .id("translation-popup")
             .size_full()
@@ -514,6 +617,6 @@ impl Popup {
                     .map(|warning| Alert::warning("pin-warning", warning)),
             )
             .child(self.source_section(cx))
-            .child(self.results_scroll(cx))
+            .child(self.results_scroll(window, cx))
     }
 }

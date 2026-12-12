@@ -98,6 +98,7 @@ pub struct Popup {
     pin_generation: u64,
     pin_task: Option<Task<()>>,
     drag: ProviderDragState,
+    hovered_header: Option<ProviderId>,
 }
 
 impl Popup {
@@ -188,6 +189,9 @@ impl Popup {
                             let provider = event.0;
                             popup.tasks.remove(&provider);
                             popup.result_views.remove(&provider);
+                            if popup.hovered_header == Some(provider) {
+                                popup.hovered_header = None;
+                            }
                             let should_translate = {
                                 let settings = popup.settings.read(cx);
                                 settings.provider_expanded(provider)
@@ -258,6 +262,7 @@ impl Popup {
                         pin_generation: 0,
                         pin_task: None,
                         drag: ProviderDragState::default(),
+                        hovered_header: None,
                     };
                     popup.replace(source, started, window, cx);
                     popup
@@ -476,6 +481,25 @@ impl Popup {
             self.dispatch_requests(vec![request], window, cx);
         }
         cx.notify();
+    }
+
+    fn set_hovered_header(
+        &mut self,
+        provider: ProviderId,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = if hovered {
+            self.hovered_header.replace(provider) != Some(provider)
+        } else if self.hovered_header == Some(provider) {
+            self.hovered_header = None;
+            true
+        } else {
+            false
+        };
+        if changed {
+            cx.notify();
+        }
     }
 
     fn language_select(
