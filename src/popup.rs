@@ -13,6 +13,7 @@ use gpui::{
     component::{
         IndexPath,
         input::{InputEvent, TextareaState},
+        scroll::{Scrollbar, ScrollbarMode},
         searchable_list::SearchableVec,
         select::{SelectEvent, SelectState},
         window_paddings,
@@ -197,8 +198,14 @@ impl Popup {
                 cx.new(|cx| {
                     sync_window_theme(settings.clone(), window, cx);
                     let input = cx.new(|cx| {
-                        let mut input =
-                            TextareaState::new(window, cx).placeholder("Enter source text");
+                        let mut input = TextareaState::new(window, cx)
+                            .auto_grow(1, 3)
+                            .placeholder("Enter source text");
+                        input.set_scrollbar_renderer(Some(Rc::new(|context, _, _| {
+                            Scrollbar::vertical(&context)
+                                .mode(ScrollbarMode::Always)
+                                .into_any_element()
+                        })));
                         input.set_submit_on_enter(true, cx);
                         input
                     });

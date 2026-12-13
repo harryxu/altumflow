@@ -5,7 +5,7 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Context, TestAppContext, Window, div, point, px,
+    AnyElement, App, Context, ScrollDelta, TestAppContext, Window, div, point, px,
     test::{TestEventExt, TestWindowExt},
 };
 
@@ -209,6 +209,57 @@ async fn open_popup(
 fn assert_languages(window: &Window, source: &str, target: &str) {
     assert_eq!(window.find("source-language").value(), Some(source));
     assert_eq!(window.find("target-language").value(), Some(target));
+}
+
+#[gpui::test]
+async fn source_text_grows_to_three_rows_and_scrolls_on_overflow(cx: &mut TestAppContext) {
+    let (handle, popup, _) = open_popup_with(None, ConfigFile::default(), vec![], cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        let source = popup.read(cx).source.clone();
+        let assert_rows = |rows: f32, window: &mut Window, cx: &mut App| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let input = source.read(cx);
+            let height = input.text_bounds().unwrap().size.height;
+            let expected = input.line_height().unwrap() * rows;
+            assert!(
+                f32::from(height - expected).abs() <= 1.,
+                "expected {rows} rows ({expected:?}), got {height:?}"
+            );
+        };
+
+        assert_rows(1., window, cx);
+        window.input("First line", cx);
+        assert_rows(1., window, cx);
+        window.press("shift-enter", cx);
+        window.input("Second line", cx);
+        assert_rows(2., window, cx);
+        window.press("shift-enter", cx);
+        window.input("Third line", cx);
+        assert_rows(3., window, cx);
+        window.scroll("source-text", ScrollDelta::Lines(point(0., -3.)), cx);
+        assert_eq!(source.read(cx).scroll_offset().y, px(0.));
+
+        source.update(cx, |input, cx| {
+            input.set_value("Wrapped text ".repeat(100), window, cx);
+        });
+        assert_rows(3., window, cx);
+        assert!(source.read(cx).display_map().wrap_row_count() > 3);
+        assert_eq!(source.read(cx).scroll_offset().y, px(0.));
+
+        let bounds = window.find("source-text").bounds();
+        let thumb = point(bounds.right() - px(5.), bounds.top() + px(8.));
+        window.drag(thumb, point(thumb.x, bounds.bottom() - px(1.)), cx);
+        let dragged_offset = source.read(cx).scroll_offset().y;
+        assert!(dragged_offset < px(0.));
+        window.scroll("source-text", ScrollDelta::Lines(point(0., 3.)), cx);
+        assert!(source.read(cx).scroll_offset().y > dragged_offset);
+
+        source.update(cx, |input, cx| input.set_value("Short", window, cx));
+        assert_rows(1., window, cx);
+        assert_eq!(source.read(cx).scroll_offset().y, px(0.));
+    })
+    .unwrap();
 }
 
 #[gpui::test]

@@ -365,13 +365,14 @@ impl Popup {
             .p(px(11.))
             .child(
                 div()
+                    .id("source-text")
+                    .test_support()
                     .text_size(text_size)
                     .line_height(text_size * 1.35)
                     .child(
                         Textarea::new(&self.source)
                             .aria_label("Source text")
                             .appearance(false)
-                            .h(px(84.))
                             .text_size(text_size)
                             .line_height(text_size * 1.35)
                             .on_paste({
