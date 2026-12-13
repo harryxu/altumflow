@@ -247,6 +247,22 @@ impl ProviderPanel for MacosTranslationPanel {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .text_color(muted)
+                                    .child(
+                                        "1. Click Open Translation Languages below, or open System Settings → General → Language & Region → Translation Languages.",
+                                    )
+                                    .child(
+                                        "2. Download the languages you need (for example, English (US) and Chinese, Simplified).",
+                                    )
+                                    .child(
+                                        "3. Click Check Packs to verify the installed language packs.",
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
                                     .items_center()
                                     .gap(px(8.))
                                     .child(
