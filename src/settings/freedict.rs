@@ -229,7 +229,8 @@ impl FreeDictSettings {
             selected_target: Language::Chinese,
             catalog,
             catalog_state: CatalogState::Idle,
-            auto_fetch_catalog: true,
+            // Headless settings tests use catalog fixtures and need no network access.
+            auto_fetch_catalog: !cfg!(test),
             download_state: DownloadState::Idle,
             action_error: None,
         }
