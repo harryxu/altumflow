@@ -26,9 +26,9 @@ Keep downloaded model files on disk. The backend or a worker it manages should o
 
 ## Implement a provider with its own settings
 
-The `Preview` provider below simulates playback for two or five seconds. Its switch keeps the user's choice in memory until the app exits. For examples that save settings to `config.yml`, see [Mock local model and Mock local API](../src/settings/speech/mock.rs).
+In this example, you'll create a provider called `SimulatedSpeech`. It uses a timer to simulate two or five seconds of playback without producing audio. The duration setting stays in memory until the app exits. For examples that save settings to `config.yml`, see [Mock local model and Mock local API](../src/settings/speech/mock.rs).
 
-Save this code in `src/settings/speech/preview.rs`.
+Create `src/settings/speech/simulated_speech.rs` and add the following code.
 
 ```rust
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -44,15 +44,15 @@ use gpui_kit::{
 };
 
 #[derive(Default)]
-pub struct Preview {
+pub struct SimulatedSpeech {
     long: Rc<Cell<bool>>,
 }
 
-impl SpeechProviderSettings for Preview {
+impl SpeechProviderSettings for SimulatedSpeech {
     fn provider(&self) -> SpeechProvider {
         SpeechProvider {
-            id: SpeechProviderId("preview"),
-            name: "Preview",
+            id: SpeechProviderId("simulated-speech"),
+            name: "Simulated speech",
         }
     }
 
@@ -81,7 +81,7 @@ struct Panel {
 
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        Switch::new("preview-long")
+        Switch::new("simulated-speech-long")
             .label("Play for five seconds")
             .checked(self.long.get())
             .on_change(cx.listener(|panel, checked: &bool, _, cx| {
@@ -116,9 +116,9 @@ impl Playback for Playing {
 }
 ```
 
-In [src/settings/speech.rs](../src/settings/speech.rs), declare `mod preview;`. Add `Rc::new(preview::Preview::default()),` to the `providers` list in `SpeechPreferences::load`. To keep this example out of release builds, put `#[cfg(debug_assertions)]` immediately before both the module declaration and the list entry. The two built-in mocks follow this pattern.
+In [src/settings/speech.rs](../src/settings/speech.rs), declare `mod simulated_speech;`. Add `Rc::new(simulated_speech::SimulatedSpeech::default()),` to the `providers` list in `SpeechPreferences::load`. To keep this example out of release builds, put `#[cfg(debug_assertions)]` immediately before both the module declaration and the list entry. The two built-in mocks follow this pattern.
 
-Altumflow stores the value of `SpeechProviderId("preview")` under `speech.provider`. Give each provider a unique, stable ID. If you rename the provider, keep its ID so Altumflow can restore the user's choice on the next launch.
+Altumflow stores the value of `SpeechProviderId("simulated-speech")` under `speech.provider`. Give each provider a unique, stable ID. If you rename the provider, keep its ID so Altumflow can restore the user's choice on the next launch.
 
 When the switch changes, the panel invokes the `SpeechSettingsChanged` callback with `(panel.changed)(cx)`. The popup stops playback and drops the session. The next request uses the new duration. If your panel has a Save button, invoke the callback only after validating and applying a change. This lets playback continue while the user types a new URL.
 
