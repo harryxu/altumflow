@@ -911,3 +911,128 @@ fn resolves_saved_popup_placement_across_multiple_displays() {
         }
     );
 }
+
+#[gpui::test]
+async fn speech_checks_configuration_on_click_and_opens_speech_settings(cx: &mut TestAppContext) {
+    let (popup, backend) = open_popup(None, cx).await;
+    cx.update_window(popup, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("speak-source").disabled(), Some(true));
+        window.input("   ", cx);
+        assert_eq!(window.find("speak-source").disabled(), Some(true));
+        window.input("unsubmitted", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(popup, |_, window, cx| {
+        window.render_frame(cx);
+        assert_ne!(window.find("speak-source").disabled(), Some(true));
+        assert!(window.try_find("open-speech-settings").is_none());
+        window.click("speak-source", cx);
+        window.click("open-speech-settings", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let settings = cx.windows().into_iter().find(|w| *w != popup).unwrap();
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("open-config-directory").is_none());
+        #[cfg(debug_assertions)]
+        assert!(window.try_find("speech-mock-model").is_some());
+        #[cfg(not(debug_assertions))]
+        assert!(window.try_find("speech-mock-model").is_none());
+        window.click((gpui::ElementId::from("general"), "0"), cx);
+        assert!(window.try_find("open-config-directory").is_some());
+    })
+    .unwrap();
+    cx.update_window(popup, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("speak-source", cx);
+        window.click("open-speech-settings", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("open-config-directory").is_none());
+    })
+    .unwrap();
+    assert!(backend.0.lock().unwrap().is_empty());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+async fn speech_plays_unsubmitted_text_and_cancels_on_edits_replay_and_replacement(
+    cx: &mut TestAppContext,
+) {
+    use std::time::Duration;
+
+    let (popup, view, settings) =
+        open_popup_with(Some(Language::English), ConfigFile::default(), vec![], cx).await;
+    let open = cx.update(|cx| AppSettings::open_speech(settings.clone(), cx));
+    assert!(open.await);
+    let panel = cx.windows().into_iter().find(|w| *w != popup).unwrap();
+    cx.update_window(panel, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("speech-mock-model", cx);
+        assert!(settings.read(cx).speech_backend(cx).is_err());
+        window.click("mock-model-toggle", cx);
+        assert!(settings.read(cx).speech_backend(cx).is_ok());
+        window.click("close-settings", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(popup, |_, window, cx| {
+        window.render_frame(cx);
+        let source = view.read(cx).source.clone();
+        source.update(cx, |input, cx| input.focus(window, cx));
+        window.input("hello", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(popup, |_, window, cx| {
+        window.click("speak-source", cx);
+        assert_eq!(window.find("speak-source").label(), Some("Stop"));
+        window.click("speak-source", cx);
+        assert_eq!(window.find("speak-source").label(), Some("Read aloud"));
+        window.click("speak-source", cx);
+        let source = view.read(cx).source.clone();
+        source.update(cx, |input, cx| input.focus(window, cx));
+        window.input("!", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(popup, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("speak-source").label(), Some("Read aloud"));
+        window.click("speak-source", cx);
+        window.click("swap-languages", cx);
+        assert_eq!(window.find("speak-source").label(), Some("Read aloud"));
+        window.click("speak-source", cx);
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update_window(popup, |_, window, cx| {
+        view.update(cx, |popup, cx| {
+            popup.replace(Ok(Some("New selection".into())), Instant::now(), window, cx)
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("speak-source").label(), Some("Read aloud"));
+        window.click("speak-source", cx);
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(popup, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("speak-source").label(), Some("Stop"));
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    cx.update_window(popup, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("speak-source").label(), Some("Read aloud"));
+    })
+    .unwrap();
+}

@@ -1134,3 +1134,89 @@ async fn font_size_slider_adjusts_between_16_and_32_and_persists(cx: &mut TestAp
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+async fn speech_persists_the_selected_provider_and_its_own_settings(cx: &mut TestAppContext) {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-speech-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+    let (handle, view, settings) =
+        open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
+    type_search(handle, &view, "speech", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(settings.read(cx).speech_backend(cx).is_err());
+        window.click("speech-mock-model", cx);
+        window.click("mock-model-toggle", cx);
+        assert!(settings.read(cx).speech_backend(cx).is_ok());
+        window.click("speech-mock-api", cx);
+        assert!(window.try_find("mock-model-toggle").is_none());
+        assert!(settings.read(cx).speech_backend(cx).is_err());
+        window.click("mock-endpoint", cx);
+        window.input("http://localhost:8080", cx);
+        window.click("mock-api-save", cx);
+        assert!(settings.read(cx).speech_backend(cx).is_ok());
+    })
+    .unwrap();
+
+    let saved = config.load();
+    assert_eq!(saved["speech"]["provider"], "mock-api");
+    assert_eq!(saved["speech"]["mock-model"]["downloaded"], true);
+    assert_eq!(
+        saved["speech"]["mock-api"]["endpoint"],
+        "http://localhost:8080"
+    );
+    cx.update(|cx| {
+        let restored = cx.new(|cx| AppSettings::with_config(config.clone(), cx));
+        assert!(restored.read(cx).speech_backend(cx).is_ok());
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.click("speech-mock-model", cx);
+        assert!(settings.read(cx).speech_backend(cx).is_ok());
+        window.click("speech-none", cx);
+        assert!(settings.read(cx).speech_backend(cx).is_err());
+    })
+    .unwrap();
+    assert!(config.load()["speech"]["provider"].is_null());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+async fn speech_link_clears_an_unrelated_search_in_the_existing_window(cx: &mut TestAppContext) {
+    let (settings, open) = cx.update(|cx| {
+        gpui::init(cx);
+        bind_keys(cx);
+        let settings = cx.new(|cx| AppSettings::with_config(ConfigFile::default(), cx));
+        let open = AppSettings::open(settings.clone(), cx);
+        (settings, open)
+    });
+    assert!(open.await);
+    let handle = cx.windows()[0];
+    let view = cx
+        .update_window(handle, |_, window, cx| {
+            gpui::base::Root::read(window, cx)
+                .view()
+                .clone()
+                .downcast::<SettingsWindow>()
+                .ok()
+                .unwrap()
+        })
+        .unwrap();
+    type_search(handle, &view, "font", cx);
+    let open = cx.update(|cx| AppSettings::open_speech(settings.clone(), cx));
+    assert!(open.await);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let view = view.read(cx);
+        assert!(view.search_input.read(cx).value().is_empty());
+        assert!(view.selected == Section::Speech);
+        assert!(window.try_find("open-config-directory").is_none());
+    })
+    .unwrap();
+}
