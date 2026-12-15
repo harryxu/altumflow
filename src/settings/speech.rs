@@ -1,10 +1,10 @@
 #[cfg(debug_assertions)]
 mod mock;
 
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use altumflow::speech::{
-    SpeechBackend, SpeechError, SpeechProvider, SpeechProviderId,
+    SpeechError, SpeechProvider, SpeechProviderId, SpeechSession,
     settings::{SpeechProviderSettings, SpeechSettings},
 };
 use gpui::{
@@ -83,7 +83,13 @@ impl SpeechSettings for SpeechPreferences {
 }
 
 impl AppSettings {
-    pub(crate) fn speech_backend(&self, cx: &App) -> Result<Arc<dyn SpeechBackend>, SpeechError> {
+    #[cfg(test)]
+    pub(crate) fn set_test_speech_provider(&mut self, provider: Rc<dyn SpeechProviderSettings>) {
+        self.speech.providers = vec![provider];
+        self.speech.selected = Some(0);
+    }
+
+    pub(crate) fn open_speech_session(&self, cx: &App) -> Result<SpeechSession, SpeechError> {
         if self.speech.providers.is_empty() {
             return Err(SpeechError::Configuration(
                 "No speech providers are available in this build.",
@@ -94,7 +100,7 @@ impl AppSettings {
             .ok_or(SpeechError::Configuration(
                 "Select a speech provider in Settings.",
             ))?
-            .backend(cx)
+            .open_session(cx)
     }
 }
 
@@ -119,7 +125,11 @@ impl SettingsWindow {
             && let Some(index) = selected
         {
             let provider = speech.providers[index].clone();
-            self.speech_panel = Some(provider.open_panel(window, cx));
+            let settings = self.settings.downgrade();
+            let changed = Rc::new(move |cx: &mut App| {
+                let _ = settings.update(cx, |_, cx| cx.emit(SpeechChanged));
+            });
+            self.speech_panel = Some(provider.open_panel(changed, window, cx));
         }
 
         let choices = RadioGroup::vertical("speech-providers")
@@ -131,7 +141,11 @@ impl SettingsWindow {
                     .map(|p| Radio::new(format!("speech-{}", p.id.0)).label(p.name)),
             )
             .on_change(cx.listener(move |view, &index: &usize, _, cx| {
-                let id = index.checked_sub(1).map(|i| providers[i].id);
+                let selected = index.checked_sub(1);
+                if selected == view.settings.read(cx).speech.selected {
+                    return;
+                }
+                let id = selected.map(|i| providers[i].id);
                 view.settings.update(cx, |settings, cx| {
                     settings.speech.select(id, cx);
                     cx.emit(SpeechChanged);

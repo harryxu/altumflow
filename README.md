@@ -80,6 +80,8 @@ Select **Bing Translator** in the Settings sidebar and turn on **Enable Bing Tra
 
 The source field and each completed translation have a Copy button below their text.
 
+In debug builds, choose a mock provider under **Settings > Speech** to try **Read aloud** without audio hardware. See [Adding a speech provider](docs/speech.md) for the session lifecycle and a working example in Rust.
+
 Set `ALTUMFLOW_TRACE=1` when starting Altumflow to log the time from handling a trigger to starting the popup render. This is a local diagnostic that precedes compositor presentation.
 
 The desktop validation criteria are in [ADR 0003](docs/adr/0003-show-the-popup-before-cloud-translation-completes.md).

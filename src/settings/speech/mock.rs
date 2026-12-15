@@ -3,13 +3,13 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::Arc,
     time::Duration,
 };
 
 use altumflow::speech::{
     Playback, SpeechBackend, SpeechCompletion, SpeechError, SpeechProvider, SpeechProviderId,
-    SpeechRequest, settings::SpeechProviderSettings,
+    SpeechRequest, SpeechSession,
+    settings::{SpeechProviderSettings, SpeechSettingsChanged},
 };
 use gpui::{
     AnyView, App, BackgroundExecutor, Context, Entity, Task, Window,
@@ -36,7 +36,6 @@ pub(super) fn local_model(config: ConfigFile, saved: &Value) -> Rc<dyn SpeechPro
                 .as_bool()
                 .unwrap_or_default(),
         )),
-        save_failed: false,
     })
 }
 
@@ -44,7 +43,6 @@ pub(super) fn local_model(config: ConfigFile, saved: &Value) -> Rc<dyn SpeechPro
 struct LocalModel {
     config: ConfigFile,
     downloaded: Rc<Cell<bool>>,
-    save_failed: bool,
 }
 
 impl SpeechProviderSettings for LocalModel {
@@ -55,23 +53,36 @@ impl SpeechProviderSettings for LocalModel {
         }
     }
 
-    fn open_panel(&self, _: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(|_| self.clone()).into()
+    fn open_panel(&self, changed: SpeechSettingsChanged, _: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ModelPanel {
+            model: self.clone(),
+            changed,
+            save_failed: false,
+        })
+        .into()
     }
 
-    fn backend(&self, cx: &App) -> Result<Arc<dyn SpeechBackend>, SpeechError> {
+    fn open_session(&self, cx: &App) -> Result<SpeechSession, SpeechError> {
         if !self.downloaded.get() {
             return Err(SpeechError::Configuration(
                 "Download the mock voice model in Speech settings.",
             ));
         }
-        Ok(Arc::new(MockBackend(cx.background_executor().clone())))
+        Ok(SpeechSession::new(MockBackend(
+            cx.background_executor().clone(),
+        )))
     }
 }
 
-impl Render for LocalModel {
+struct ModelPanel {
+    model: LocalModel,
+    changed: SpeechSettingsChanged,
+    save_failed: bool,
+}
+
+impl Render for ModelPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ready = self.downloaded.get();
+        let ready = self.model.downloaded.get();
         let toggle = Button::new("mock-model-toggle")
             .small()
             .outline()
@@ -80,13 +91,15 @@ impl Render for LocalModel {
             } else {
                 "Download model"
             })
-            .on_click(cx.listener(|model, _, _, cx| {
-                let ready = !model.downloaded.get();
-                model.downloaded.set(ready);
-                model.save_failed = model
+            .on_click(cx.listener(|panel, _, _, cx| {
+                let ready = !panel.model.downloaded.get();
+                panel.model.downloaded.set(ready);
+                panel.save_failed = panel
+                    .model
                     .config
                     .save_section(&["speech", "mock-model"], json!({"downloaded": ready}))
                     .is_err();
+                (panel.changed)(cx);
                 cx.notify();
             }));
         let controls = div()
@@ -151,9 +164,15 @@ impl SpeechProviderSettings for LocalApi {
         }
     }
 
-    fn open_panel(&self, window: &mut Window, cx: &mut App) -> AnyView {
+    fn open_panel(
+        &self,
+        changed: SpeechSettingsChanged,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
         cx.new(|cx| ApiPanel {
             provider: self.clone(),
+            changed,
             input: cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("http://localhost:8080")
@@ -164,13 +183,15 @@ impl SpeechProviderSettings for LocalApi {
         .into()
     }
 
-    fn backend(&self, cx: &App) -> Result<Arc<dyn SpeechBackend>, SpeechError> {
+    fn open_session(&self, cx: &App) -> Result<SpeechSession, SpeechError> {
         if !valid_endpoint(&self.endpoint.borrow()) {
             return Err(SpeechError::Configuration(
                 "Save a local API URL in Speech settings.",
             ));
         }
-        Ok(Arc::new(MockBackend(cx.background_executor().clone())))
+        Ok(SpeechSession::new(MockBackend(
+            cx.background_executor().clone(),
+        )))
     }
 }
 
@@ -187,17 +208,21 @@ fn valid_endpoint(value: &str) -> bool {
 
 struct ApiPanel {
     provider: LocalApi,
+    changed: SpeechSettingsChanged,
     input: Entity<InputState>,
     status: Option<&'static str>,
 }
 
 impl ApiPanel {
-    fn save(&self, cx: &App) -> &'static str {
+    fn save(&self, cx: &mut App) -> &'static str {
         let value = self.input.read(cx).value().trim().to_owned();
         if !valid_endpoint(&value) {
             return "Enter a local URL such as http://localhost:8080.";
         }
-        *self.provider.endpoint.borrow_mut() = value.clone();
+        if *self.provider.endpoint.borrow() != value {
+            *self.provider.endpoint.borrow_mut() = value.clone();
+            (self.changed)(cx);
+        }
         match self
             .provider
             .config
@@ -248,7 +273,7 @@ impl Render for ApiPanel {
 struct MockBackend(BackgroundExecutor);
 
 impl SpeechBackend for MockBackend {
-    fn speak(&self, request: SpeechRequest, completion: SpeechCompletion) -> Box<dyn Playback> {
+    fn speak(&mut self, request: SpeechRequest, completion: SpeechCompletion) -> Box<dyn Playback> {
         let duration =
             Duration::from_millis(1500 + 60 * request.text.chars().take(50).count() as u64);
         let timer = self.0.timer(duration);

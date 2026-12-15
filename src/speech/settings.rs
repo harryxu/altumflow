@@ -1,10 +1,13 @@
 //! GPUI contracts for selecting and configuring one speech provider at a time.
 
-use std::sync::Arc;
+use std::rc::Rc;
 
 use gpui_kit::{AnyView, App, Window};
 
-use super::{SpeechBackend, SpeechError, SpeechProvider, SpeechProviderId};
+use super::{SpeechError, SpeechProvider, SpeechProviderId, SpeechSession};
+
+/// Call after applying a change that invalidates an open session.
+pub type SpeechSettingsChanged = Rc<dyn Fn(&mut App)>;
 
 pub trait SpeechSettings {
     /// Include providers whose prerequisites are still missing.
@@ -22,9 +25,14 @@ pub trait SpeechProviderSettings {
 
     /// Create a window-scoped view. The provider owns its controls, validation,
     /// downloads and credentials. Keep configuration available after the view closes.
-    fn open_panel(&self, window: &mut Window, cx: &mut App) -> AnyView;
+    fn open_panel(
+        &self,
+        changed: SpeechSettingsChanged,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView;
 
-    /// Check prerequisites only when Speak is clicked, never to enable the button.
-    /// Return a lightweight backend or an actionable configuration error without I/O.
-    fn backend(&self, cx: &App) -> Result<Arc<dyn SpeechBackend>, SpeechError>;
+    /// Check prerequisites on first use. Transfer a fresh backend to the popup
+    /// without blocking the UI or keeping a copy of the engine in settings.
+    fn open_session(&self, cx: &App) -> Result<SpeechSession, SpeechError>;
 }

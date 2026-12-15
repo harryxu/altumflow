@@ -22,6 +22,8 @@ use crate::{
 
 type Request = (String, Option<Language>, Language);
 
+mod speech_session;
+
 const STUB_UNCONFIGURED: ProviderId = ProviderId("stub-unconfigured");
 const STUB_READY: ProviderId = ProviderId("stub-ready");
 
@@ -975,9 +977,7 @@ async fn speech_plays_unsubmitted_text_and_cancels_on_edits_replay_and_replaceme
     cx.update_window(panel, |_, window, cx| {
         window.render_frame(cx);
         window.click("speech-mock-model", cx);
-        assert!(settings.read(cx).speech_backend(cx).is_err());
         window.click("mock-model-toggle", cx);
-        assert!(settings.read(cx).speech_backend(cx).is_ok());
         window.click("close-settings", cx);
     })
     .unwrap();

@@ -36,16 +36,72 @@ pub enum SpeechError {
 /// A single terminal result for one request. May run on a worker thread.
 pub type SpeechCompletion = Box<dyn FnOnce(Result<(), SpeechError>) + Send>;
 
-pub trait SpeechBackend: Send + Sync {
+/// One backend belongs to one popup session. Keep the engine, model and any
+/// worker handles here. Dropping the backend must shut down its workers.
+pub trait SpeechBackend {
     /// Return immediately. Initialize the engine and synthesize off the UI thread.
     /// Call completion on success or failure, including missing voices.
     /// Cancellation may race with completion, so ignore results from stopped requests.
     /// Never forward the text to another service as a fallback.
-    fn speak(&self, request: SpeechRequest, completion: SpeechCompletion) -> Box<dyn Playback>;
+    fn speak(&mut self, request: SpeechRequest, completion: SpeechCompletion) -> Box<dyn Playback>;
 }
 
 /// Controls only this request. Stop on edits, source language changes,
 /// replacement selections and popup close. Dropping the handle must also stop it.
 pub trait Playback {
     fn stop(self: Box<Self>);
+}
+
+/// Owns a popup's engine across requests. Never store this in application settings.
+pub struct SpeechSession {
+    backend: Box<dyn SpeechBackend>,
+    playback: Option<Box<dyn Playback>>,
+}
+
+impl SpeechSession {
+    pub fn new(backend: impl SpeechBackend + 'static) -> Self {
+        Self {
+            backend: Box::new(backend),
+            playback: None,
+        }
+    }
+
+    /// Each request has its own receiver. Discard it on cancellation so late
+    /// callbacks cannot affect a subsequent request.
+    pub fn speak(
+        &mut self,
+        request: SpeechRequest,
+    ) -> impl Future<Output = Result<(), SpeechError>> + use<> {
+        self.stop();
+        let (done, result) = async_channel::bounded(1);
+        self.playback = Some(self.backend.speak(
+            request,
+            Box::new(move |outcome| {
+                let _ = done.try_send(outcome);
+            }),
+        ));
+        async move {
+            result
+                .recv()
+                .await
+                .unwrap_or(Err(SpeechError::Runtime("Playback interrupted.")))
+        }
+    }
+
+    /// Release a completed request while keeping the engine ready for replay.
+    pub fn finish(&mut self) {
+        self.playback = None;
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(playback) = self.playback.take() {
+            playback.stop();
+        }
+    }
+}
+
+impl Drop for SpeechSession {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }

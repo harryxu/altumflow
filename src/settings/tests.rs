@@ -1149,17 +1149,17 @@ async fn speech_persists_the_selected_provider_and_its_own_settings(cx: &mut Tes
     type_search(handle, &view, "speech", cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(settings.read(cx).speech_backend(cx).is_err());
+        assert!(settings.read(cx).open_speech_session(cx).is_err());
         window.click("speech-mock-model", cx);
         window.click("mock-model-toggle", cx);
-        assert!(settings.read(cx).speech_backend(cx).is_ok());
+        assert!(settings.read(cx).open_speech_session(cx).is_ok());
         window.click("speech-mock-api", cx);
         assert!(window.try_find("mock-model-toggle").is_none());
-        assert!(settings.read(cx).speech_backend(cx).is_err());
+        assert!(settings.read(cx).open_speech_session(cx).is_err());
         window.click("mock-endpoint", cx);
         window.input("http://localhost:8080", cx);
         window.click("mock-api-save", cx);
-        assert!(settings.read(cx).speech_backend(cx).is_ok());
+        assert!(settings.read(cx).open_speech_session(cx).is_ok());
     })
     .unwrap();
 
@@ -1172,13 +1172,13 @@ async fn speech_persists_the_selected_provider_and_its_own_settings(cx: &mut Tes
     );
     cx.update(|cx| {
         let restored = cx.new(|cx| AppSettings::with_config(config.clone(), cx));
-        assert!(restored.read(cx).speech_backend(cx).is_ok());
+        assert!(restored.read(cx).open_speech_session(cx).is_ok());
     });
     cx.update_window(handle, |_, window, cx| {
         window.click("speech-mock-model", cx);
-        assert!(settings.read(cx).speech_backend(cx).is_ok());
+        assert!(settings.read(cx).open_speech_session(cx).is_ok());
         window.click("speech-none", cx);
-        assert!(settings.read(cx).speech_backend(cx).is_err());
+        assert!(settings.read(cx).open_speech_session(cx).is_err());
     })
     .unwrap();
     assert!(config.load()["speech"]["provider"].is_null());

@@ -255,7 +255,7 @@ impl Popup {
                     )
                     .detach();
                     cx.subscribe(&settings, |popup: &mut Self, _, _: &SpeechChanged, cx| {
-                        popup.stop_speech();
+                        popup.speech.reset();
                         cx.notify();
                     })
                     .detach();
@@ -320,7 +320,7 @@ impl Popup {
                     }
                     let mut popup = Self {
                         source: input,
-                        speech: SpeechState::Idle,
+                        speech: SpeechState::new(window, cx),
                         workflow: TranslationWorkflow::new(initial_source, initial_target),
                         session,
                         settings,
