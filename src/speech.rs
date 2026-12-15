@@ -2,6 +2,8 @@
 
 use crate::Language;
 
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod settings;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

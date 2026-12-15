@@ -1135,6 +1135,52 @@ async fn font_size_slider_adjusts_between_16_and_32_and_persists(cx: &mut TestAp
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+async fn macos_speech_saves_the_rate_and_invalidates_the_session(cx: &mut TestAppContext) {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-macos-speech-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+    let (handle, view, settings) =
+        open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
+    type_search(handle, &view, "macOS Speech", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("macos-speech-rate-1").is_none());
+        window.click("speech-macos-speech", cx);
+        assert_eq!(window.find("macos-speech-rate-1").checked(), Some(true));
+    })
+    .unwrap();
+    let changed = Rc::new(Cell::new(false));
+    view.update(cx, |_, cx| {
+        let changed = changed.clone();
+        cx.subscribe(&settings, move |_, _, _: &SpeechChanged, _| {
+            changed.set(true)
+        })
+        .detach();
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.click("macos-speech-rate-0.75", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(changed.get());
+    let saved = config.load();
+    assert_eq!(saved["speech"]["provider"], "macos-speech");
+    assert_eq!(saved["speech"]["macos-speech"]["rate"], 0.75);
+    let (restored, view, _) =
+        open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
+    type_search(restored, &view, "speech", cx);
+    cx.update_window(restored, |_, window, _| {
+        assert_eq!(window.find("macos-speech-rate-0.75").checked(), Some(true));
+    })
+    .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[cfg(debug_assertions)]
 #[gpui::test]
 async fn speech_persists_the_selected_provider_and_its_own_settings(cx: &mut TestAppContext) {

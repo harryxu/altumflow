@@ -262,6 +262,8 @@ For settings that survive a restart, see [`src/settings/speech/mock.rs`](../src/
 
 ## Replacing the timer with a speech engine
 
+For a working example, follow **macOS Speech** from its [settings panel](../src/settings/speech/macos.rs) to the [Rust backend](../src/speech/macos.rs). The [Swift bridge](../src/speech/macos.swift) creates an `AVSpeechSynthesizer` on the first reading and uses its delegate to report when an utterance finishes.
+
 Keep the settings and popup behavior you just tested. Replace the timer in `TimerBackend::speak` with work for your engine. Change `_: SpeechRequest` to `request: SpeechRequest` so you can read the fields below.
 
 | Field | How to use it |

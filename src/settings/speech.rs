@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(debug_assertions)]
 mod mock;
 
@@ -10,7 +12,6 @@ use altumflow::speech::{
 use gpui::{
     AnyElement, App, Context, EventEmitter, Window,
     component::{
-        ActiveTheme,
         alert::Alert,
         group_box::{GroupBox, GroupBoxVariants},
         radio::{Radio, RadioGroup},
@@ -36,6 +37,8 @@ pub(super) struct SpeechPreferences {
 impl SpeechPreferences {
     pub(super) fn load(config: ConfigFile, saved: &Value) -> Self {
         let providers: Vec<Rc<dyn SpeechProviderSettings>> = vec![
+            #[cfg(target_os = "macos")]
+            macos::provider(config.clone(), saved),
             #[cfg(debug_assertions)]
             mock::local_model(config.clone(), saved),
             #[cfg(debug_assertions)]
@@ -155,22 +158,18 @@ impl SettingsWindow {
                 cx.notify();
             }));
 
-        let options = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Choose how to read source text aloud in the translation popup."),
-            )
-            .child(choices)
-            .when(save_failed, |group| {
-                group.child(Alert::warning(
-                    "speech-save",
-                    "Could not save the selection for next time.",
-                ))
-            });
+        let options =
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(choices)
+                .when(save_failed, |group| {
+                    group.child(Alert::warning(
+                        "speech-save",
+                        "Could not save the selection for next time.",
+                    ))
+                });
         div()
             .flex()
             .flex_col()

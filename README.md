@@ -80,7 +80,13 @@ Select **Bing Translator** in the Settings sidebar and turn on **Enable Bing Tra
 
 The source field and each completed translation have a Copy button below their text.
 
-In debug builds, choose a mock provider under **Settings > Speech** to try **Read aloud** without audio hardware. See [Adding a speech provider](docs/speech.md) for the session lifecycle and a working example in Rust.
+### Read aloud
+
+On macOS, open **Settings > Speech**, select **macOS Speech**, and choose a speaking rate. Type a word or sentence in the source field and click the speaker beside Copy. You can listen before pressing Enter. Click **Stop** to interrupt playback.
+
+Altumflow uses `AVSpeechSynthesizer` locally. Choose a source language to override automatic detection, especially for short words and characters shared by Chinese and Japanese. If a voice is missing, [add it in macOS Accessibility settings](https://support.apple.com/guide/mac-help/mchlp2290/mac). Closing the popup releases its speech session.
+
+Debug builds also include silent mock providers. See [Adding a speech provider](docs/speech.md) for a step-by-step tutorial.
 
 Set `ALTUMFLOW_TRACE=1` when starting Altumflow to log the time from handling a trigger to starting the popup render. This is a local diagnostic that precedes compositor presentation.
 
