@@ -1,4 +1,4 @@
-use super::voices;
+use super::{EngineSetup, EngineStatus, voices};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -31,15 +31,19 @@ pub fn installed(root: &Path) -> bool {
     python(root).is_file() && root.join("runtime/ready").is_file()
 }
 
-pub(super) fn after_install() -> (String, &'static str) {
-    ("Installed".into(), "Reinstall")
+pub(super) fn after_install() -> EngineSetup {
+    EngineSetup {
+        status: EngineStatus::Installed,
+        detail: String::new(),
+        action: Some("Reinstall"),
+    }
 }
 
-pub(super) fn setup(root: &Path) -> (String, &'static str) {
+pub(super) fn setup(root: &Path) -> EngineSetup {
     if installed(root) {
         after_install()
     } else {
-        (String::new(), "Install Piper")
+        EngineSetup::missing()
     }
 }
 

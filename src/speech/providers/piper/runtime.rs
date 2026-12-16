@@ -10,6 +10,7 @@ use rustix::fs::{CWD, RenameFlags, renameat_with};
 use zip::ZipArchive;
 
 use super::voices::{download_file, run, verify};
+use super::{EngineSetup, EngineStatus};
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 include!("package.rs");
@@ -32,7 +33,6 @@ const REQUIRED_FILES: &[&str] = &[
 ];
 
 pub(super) const BYTES: Option<u64> = Some(SIZE);
-pub(super) const INSTRUCTIONS: &str = "Piper reads text locally. Downloading a voice installs the engine first if needed. Japanese includes an OpenJTalk dictionary.";
 pub(super) const ERROR: &str = "Reinstall the Piper engine in Speech settings.";
 
 const DICTIONARY_URL: &str = "https://files.pythonhosted.org/packages/70/13/efdbebfc28c1b6c0844088779d95216da7684ca9bcda57833a968d1d8e9c/pyopenjtalk_plus-0.4.1.post10-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl";
@@ -129,33 +129,48 @@ pub fn installed(root: &Path) -> bool {
     matches!(local(root), Local::Present(record) if record.compatible())
 }
 
-pub(super) fn after_install() -> (String, &'static str) {
-    (format!("Version {VERSION} · Installed"), "Reinstall")
+pub(super) fn after_install() -> EngineSetup {
+    EngineSetup {
+        status: EngineStatus::Installed,
+        detail: format!("Version {VERSION}"),
+        action: Some("Reinstall"),
+    }
 }
 
-pub(super) fn setup(root: &Path) -> (String, &'static str) {
+pub(super) fn setup(root: &Path) -> EngineSetup {
     describe(local(root), VERSION)
 }
 
-fn describe(local: Local, recommended: &str) -> (String, &'static str) {
+fn describe(local: Local, recommended: &str) -> EngineSetup {
     match local {
-        Local::Missing => (String::new(), "Install Piper"),
-        Local::Damaged => ("Installation damaged".into(), "Repair"),
+        Local::Missing => EngineSetup::missing(),
+        Local::Damaged => EngineSetup {
+            status: EngineStatus::Damaged,
+            detail: "Repair Piper to enable playback.".into(),
+            action: Some("Repair"),
+        },
         Local::Present(record) => {
             let version = &record.version;
             let status = if !record.compatible() {
-                "Update required"
+                EngineStatus::UpdateRequired
             } else {
                 use std::cmp::Ordering;
                 match version.cmp_precedence(&recommended.parse().unwrap()) {
-                    Ordering::Less => "Update available",
-                    Ordering::Equal => {
-                        return (format!("Version {version} · Installed"), "Reinstall");
+                    Ordering::Less => EngineStatus::UpdateAvailable,
+                    order => {
+                        return EngineSetup {
+                            status: EngineStatus::Installed,
+                            detail: format!("Version {version}"),
+                            action: (order == Ordering::Equal).then_some("Reinstall"),
+                        };
                     }
-                    Ordering::Greater => return (format!("Version {version} · Installed"), ""),
                 }
             };
-            (format!("{status} · {version} → {recommended}"), "Update")
+            EngineSetup {
+                status,
+                detail: format!("{version} → {recommended}"),
+                action: Some("Update"),
+            }
         }
     }
 }
@@ -204,28 +219,45 @@ fn publish(staged: &Path, dest: &Path, cancel: &AtomicBool) -> Result<(), String
 }
 
 pub fn install(root: &Path, cancel: &AtomicBool, progress: impl FnMut(u64)) -> Result<(), String> {
+    install_with_download(root, cancel, |archive| {
+        download_file(
+            &format!("{RELEASE}/{ARCHIVE}"),
+            archive,
+            SIZE,
+            SHA256,
+            cancel,
+            progress,
+        )
+    })
+}
+
+fn install_with_download(
+    root: &Path,
+    cancel: &AtomicBool,
+    download: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let staging = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
     let archive = staging.path().join(ARCHIVE);
     let mut local = root.join(ARCHIVE);
-    // A source checkout can exercise the same verified install before publication.
     if cfg!(debug_assertions) && !local.exists() {
         local = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target")
             .join(ARCHIVE);
     }
-    if local.is_file() {
+    // A local build can share the release filename without matching its digest.
+    // Verify the staged copy and leave the original untouched on fallback.
+    if local
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == SIZE)
+    {
         fs::copy(local, &archive).map_err(|e| e.to_string())?;
-        verify(&archive, SIZE, SHA256)?;
-    } else {
-        download_file(
-            &format!("{RELEASE}/{ARCHIVE}"),
-            &archive,
-            SIZE,
-            SHA256,
-            cancel,
-            progress,
-        )?;
+        if verify(&archive, SIZE, SHA256).is_err() {
+            fs::remove_file(&archive).map_err(|e| e.to_string())?;
+        }
+    }
+    if !archive.exists() {
+        download(&archive)?;
     }
     let dir = staging.path().join("native");
     let file = fs::File::open(archive).map_err(|e| e.to_string())?;
@@ -293,7 +325,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("native");
         assert!(missing(root.path()));
-        assert_eq!(setup(root.path()).1, "Install Piper");
+        assert_eq!(setup(root.path()).action, Some("Install Piper"));
         for name in REQUIRED_FILES {
             let path = dir.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -303,16 +335,16 @@ mod tests {
         if let Some(hash) = LEGACY_HASH {
             fs::write(dir.join("ready"), hash).unwrap();
             assert!(installed(root.path()));
-            assert_eq!(describe(local(root.path()), "0.1.0").1, "Update");
+            assert_eq!(describe(local(root.path()), "0.1.0").action, Some("Update"));
         } else {
-            assert_eq!(setup(root.path()).1, "Repair");
+            assert_eq!(setup(root.path()).action, Some("Repair"));
         }
         let record = dir.join("installed.json");
         for (version, protocol, playable, status, action) in [
-            ("0.9.0", 1, true, "Update available", "Update"),
-            ("0.10.0", 1, true, "Installed", "Reinstall"),
-            ("0.11.0", 1, true, "Installed", ""),
-            ("0.9.0", 0, false, "Update required", "Update"),
+            ("0.9.0", 1, true, EngineStatus::UpdateAvailable, "Update"),
+            ("0.10.0", 1, true, EngineStatus::Installed, "Reinstall"),
+            ("0.11.0", 1, true, EngineStatus::Installed, ""),
+            ("0.9.0", 0, false, EngineStatus::UpdateRequired, "Update"),
         ] {
             let info = serde_json::json!({
                 "version": version, "protocol_version": protocol,
@@ -321,14 +353,15 @@ mod tests {
             fs::write(&record, info.to_string()).unwrap();
             assert!(!missing(root.path()));
             assert_eq!(installed(root.path()), playable);
-            let (label, button) = describe(local(root.path()), "0.10.0");
-            assert!(label.contains(version) && label.contains(status));
-            assert_eq!(button, action);
+            let setup = describe(local(root.path()), "0.10.0");
+            assert!(setup.detail.contains(version));
+            assert_eq!(setup.status, status);
+            assert_eq!(setup.action.unwrap_or_default(), action);
         }
         fs::write(&record, "invalid").unwrap();
         assert!(!missing(root.path()));
         assert!(!installed(root.path()));
-        assert_eq!(setup(root.path()).1, "Repair");
+        assert_eq!(setup(root.path()).action, Some("Repair"));
     }
 
     #[test]
@@ -349,8 +382,17 @@ mod tests {
             fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         }
         assert!(installed(root.path()));
-        fs::write(root.path().join(ARCHIVE), "truncated").unwrap();
-        assert!(install(root.path(), &AtomicBool::new(false), |_| panic!()).is_err());
+        let local = root.path().join(ARCHIVE);
+        for size in [9, SIZE] {
+            fs::File::create(&local).unwrap().set_len(size).unwrap();
+            let result = install_with_download(root.path(), &AtomicBool::new(false), |path| {
+                assert!(!path.exists());
+                Err("offline".into())
+            });
+            assert_eq!(result.unwrap_err(), "offline");
+            assert_eq!(fs::metadata(&local).unwrap().len(), size);
+            assert!(installed(root.path()));
+        }
         let stage = tempfile::tempdir_in(root.path()).unwrap();
         fs::write(stage.path().join("piper-worker"), "new").unwrap();
         assert!(publish(stage.path(), &dir, &AtomicBool::new(true)).is_err());

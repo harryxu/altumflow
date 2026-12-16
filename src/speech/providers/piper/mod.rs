@@ -6,6 +6,34 @@ mod runtime;
 mod runtime;
 pub use runtime::installed;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EngineStatus {
+    Missing,
+    Installed,
+    #[cfg(native_piper)]
+    UpdateAvailable,
+    #[cfg(native_piper)]
+    UpdateRequired,
+    #[cfg(native_piper)]
+    Damaged,
+}
+
+struct EngineSetup {
+    status: EngineStatus,
+    detail: String,
+    action: Option<&'static str>,
+}
+
+impl EngineSetup {
+    fn missing() -> Self {
+        Self {
+            status: EngineStatus::Missing,
+            detail: String::new(),
+            action: Some("Install Piper"),
+        }
+    }
+}
+
 mod settings;
 mod voices;
 

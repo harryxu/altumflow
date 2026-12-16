@@ -1137,22 +1137,36 @@ async fn piper_panel_lists_downloads_for_each_source_language(cx: &mut TestAppCo
     let (handle, view, _) = open_settings(cx).await;
     type_search(handle, &view, "Piper", cx);
     choose_speech_provider(handle, "Piper", cx);
-    cx.update_window(handle, |_, window, _| {
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find("piper-runtime").is_some());
+        assert!(window.try_find("piper-install").is_none());
+        window.scroll(
+            "speech-providers",
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-600.))),
+            cx,
+        );
+        window.click("piper-runtime", cx);
+        window.render_frame(cx);
         assert!(window.try_find("piper-install").is_some());
         assert_eq!(window.try_find("piper-uv").is_none(), cfg!(native_piper));
+        assert!(window.try_find("piper-progress").is_none());
+        let engine = window.try_find("piper-runtime").unwrap().bounds();
+        let clear = window.try_find("piper-clear").unwrap().bounds();
+        assert!(engine.bottom() <= clear.origin.y);
         for voice in altumflow::speech::providers::piper::VOICES {
-            assert!(
-                window
-                    .try_find(format!("piper-download-{}", voice.id))
-                    .is_some()
-            );
+            let button = window
+                .try_find(format!("piper-download-{}", voice.id))
+                .unwrap();
+            assert!(button.bounds().bottom() <= engine.origin.y);
             assert!(
                 window
                     .try_find(format!("piper-card-{}", voice.id))
                     .is_some()
             );
         }
-        assert!(window.try_find("piper-progress").is_none());
+        window.click("piper-runtime", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("piper-install").is_none());
     })
     .unwrap();
     let panel_id = |cx: &mut TestAppContext| {
