@@ -1183,8 +1183,13 @@ async fn macos_speech_saves_the_rate_and_invalidates_the_session(cx: &mut TestAp
         assert_eq!(window.find("macos-speech-rate-0.75").label(), Some("Slow"));
         assert_eq!(window.find("macos-speech-rate-1").label(), Some("Normal"));
         assert_eq!(window.find("macos-speech-rate-1.25").label(), Some("Fast"));
+        window.click("macos-speech-open-settings", cx);
     })
     .unwrap();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent")
+    );
     choose_speech_provider(handle, "None", cx);
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find("macos-speech-rate-1").is_none());

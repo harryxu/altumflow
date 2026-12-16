@@ -8,8 +8,9 @@ use altumflow::speech::{
 use gpui::{
     AnyView, App, Context, Window,
     component::{
-        ActiveTheme,
+        ActiveTheme, Sizable,
         alert::Alert,
+        button::Button,
         group_box::{GroupBox, GroupBoxVariants},
         radio::{Radio, RadioGroup},
     },
@@ -22,6 +23,8 @@ use serde_json::{Value, json};
 use super::ConfigFile;
 
 pub(super) const ID: &str = "macos-speech";
+const VOICE_SETTINGS_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent";
 const RATES: [(f32, &str); 3] = [(0.75, "Slow"), (1.0, "Normal"), (1.25, "Fast")];
 
 pub(super) fn provider(config: ConfigFile, saved: &Value) -> Rc<dyn SpeechProviderSettings> {
@@ -103,6 +106,14 @@ impl Render for Panel {
                         div()
                             .text_color(cx.theme().muted_foreground)
                             .child("macOS uses a local voice for the source language. Add voices in System Settings > Accessibility > Read & Speak (Spoken Content on older versions)."),
+                    )
+                    .child(
+                        Button::new("macos-speech-open-settings")
+                            .outline()
+                            .small()
+                            .self_start()
+                            .label("Open Read & Speak Settings")
+                            .on_click(|_, _, cx| cx.open_url(VOICE_SETTINGS_URL)),
                     )
                     .when(self.save_failed, |group| {
                         group.child(Alert::warning(
