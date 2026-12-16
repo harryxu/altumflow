@@ -166,10 +166,10 @@ impl GoogleSettings {
     fn load(preferences: ConfigFile, cx: &mut Context<Self>) -> Self {
         let config = preferences.load();
         let saved = &config["translators"][GOOGLE_PROVIDER.id().as_str()];
-        let mode = if saved["mode"].as_str() == Some(Mode::Free.key()) {
-            Mode::Free
-        } else {
+        let mode = if saved["mode"].as_str() == Some(Mode::Cloud.key()) {
             Mode::Cloud
+        } else {
+            Mode::Free
         };
         let mut settings = Self {
             toggle: ProviderToggle::load(&GOOGLE_PROVIDER, preferences),
@@ -619,11 +619,45 @@ fn setup_link(id: &'static str, label: &'static str, url: &'static str) -> Butto
 mod tests {
     use gpui::{AppContext, TestAppContext, test::TestWindowExt};
 
+    use super::{ConfigFile, GoogleSettings, Mode};
     use crate::settings::tests::{open_settings, type_search};
 
     #[gpui::test]
-    async fn credentials_search_shows_only_matching_groups(cx: &mut TestAppContext) {
+    async fn saved_cloud_mode_overrides_the_free_default(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = ConfigFile::with_directory(dir.path().to_owned());
+        config
+            .save_section(
+                &["translators", "google"],
+                serde_json::json!({"mode": "cloud"}),
+            )
+            .unwrap();
+        cx.update(|cx| {
+            let settings = cx.new(|cx| GoogleSettings::load(config, cx));
+            assert!(settings.read(cx).mode == Mode::Cloud);
+        });
+    }
+
+    #[gpui::test]
+    async fn starts_in_free_mode_and_shows_credentials_after_switching_to_cloud(
+        cx: &mut TestAppContext,
+    ) {
         let (handle, view, _) = open_settings(cx).await;
+        type_search(handle, &view, "Google Translate", cx);
+        cx.update_window(handle, |_, window, cx| {
+            assert_eq!(
+                window.find("google-mode").value(),
+                Some("Free Google Translate API")
+            );
+            assert!(window.try_find("save-key").is_none());
+            assert!(window.try_find("enable-translation").is_none());
+            window.click("google-mode", cx);
+            window.press("up", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
         type_search(handle, &view, "credentials", cx);
         cx.update_window(handle, |_, window, _| {
             assert!(window.try_find("save-key").is_some());

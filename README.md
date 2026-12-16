@@ -63,8 +63,8 @@ For a working offline example, see [Adding a translation provider](docs/translat
 
 Select **Google Translate** in the Settings sidebar. Turn off **Enable Google Translate** to hide its results and stop sending new requests. The app keeps the selected mode and any saved Cloud credentials.
 
-- **Google Cloud Translation API** is the default. Follow the links to enable Cloud Translation and create an API key, then paste and save the key. The system keyring stores the key when available. If the keyring is unavailable, the key lasts for the current session.
-- **Free Google Translate API** uses the unofficial Google Translate endpoint and does not require a Google Cloud project or API key.
+- **Free Google Translate API** is the default. It uses an unofficial Google Translate endpoint and requires no Google Cloud project or API key.
+- **Google Cloud Translation API** is optional. Follow the links to enable Cloud Translation and create an API key, then paste and save the key. The system keyring stores the key when available. If the keyring is unavailable, the key lasts for the current session.
 
 Both modes require `curl`.
 
