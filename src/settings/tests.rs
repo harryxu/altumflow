@@ -14,7 +14,7 @@ pub(crate) async fn open_settings_with(
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<SettingsWindow>, Entity<AppSettings>) {
     let (settings, open) = cx.update(|cx| {
-        gpui::init(cx);
+        crate::ui::init(cx);
         bind_keys(cx);
         let settings = cx.new(build);
         let state = settings.read(cx).window.clone();
@@ -621,7 +621,11 @@ async fn ui_theme_defaults_to_system_switches_live_and_persists(cx: &mut TestApp
         cx.update(|cx| settings.read(cx).theme(cx)),
         ThemePreference::Dark
     );
-    assert_eq!(cx.update(|cx| cx.theme().mode), ThemeMode::Dark);
+    cx.update(|cx| {
+        assert_eq!(cx.theme().mode, ThemeMode::Dark);
+        assert_eq!(cx.theme().theme_name().as_ref(), "Default Dark");
+        assert!(cx.theme().shadow);
+    });
     assert_eq!(config.load()["appearance"]["theme"].as_str(), Some("dark"));
 
     cx.update_window(handle, |_, window, cx| {
@@ -635,7 +639,12 @@ async fn ui_theme_defaults_to_system_switches_live_and_persists(cx: &mut TestApp
         cx.update(|cx| settings.read(cx).theme(cx)),
         ThemePreference::Light
     );
-    assert_eq!(cx.update(|cx| cx.theme().mode), ThemeMode::Light);
+    cx.update(|cx| {
+        assert_eq!(cx.theme().mode, ThemeMode::Light);
+        assert_eq!(cx.theme().theme_name().as_ref(), "macOS Classic Light");
+        assert_eq!(cx.theme().primary, gpui::rgb(0x0060de).into());
+        assert!(!cx.theme().shadow);
+    });
     assert_eq!(config.load()["appearance"]["theme"].as_str(), Some("light"));
 
     // Reloading settings from the same config directory restores the saved theme.
@@ -1071,7 +1080,7 @@ async fn speech_persists_the_selected_provider_and_its_own_settings(cx: &mut Tes
 #[gpui::test]
 async fn speech_link_clears_an_unrelated_search_in_the_existing_window(cx: &mut TestAppContext) {
     let (settings, open) = cx.update(|cx| {
-        gpui::init(cx);
+        crate::ui::init(cx);
         bind_keys(cx);
         let settings = cx.new(|cx| AppSettings::with_config(ConfigFile::default(), cx));
         let open = AppSettings::open(settings.clone(), cx);

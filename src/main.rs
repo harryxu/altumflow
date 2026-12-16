@@ -69,7 +69,7 @@ fn main() -> Result<()> {
             if env::var_os("ALTUMFLOW_TRACE").is_some() {
                 eprintln!("compositor={}", cx.compositor_name());
             }
-            gpui::init(cx);
+            crate::ui::init(cx);
             let text_system = cx.text_system().clone();
             cx.background_executor()
                 .spawn(async move {

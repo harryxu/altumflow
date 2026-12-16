@@ -169,7 +169,7 @@ async fn open_popup_with_host(
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<Popup>, Entity<AppSettings>) {
     let (settings, open) = cx.update(|cx| {
-        gpui::init(cx);
+        crate::ui::init(cx);
         Popup::bind_keys(cx);
         let settings = cx.new(|cx| AppSettings::with_providers(config, providers, cx));
         let open = Popup::open(

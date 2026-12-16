@@ -1,6 +1,7 @@
 use std::{
     borrow::Cow,
     collections::HashMap,
+    rc::Rc,
     sync::{Arc, LazyLock, Mutex},
 };
 
@@ -8,7 +9,9 @@ use gpui::{
     App, AssetSource, Context, FontWeight, Image, ImageFormat, MouseButton, Pixels, Result,
     SharedString, Window,
     assets::{Assets, IconName as AssetIconName, icon_assets},
-    component::{ActiveTheme, Icon, Theme, ThemeMode, searchable_list::SearchableListItem},
+    component::{
+        ActiveTheme, Icon, Theme, ThemeConfig, ThemeMode, searchable_list::SearchableListItem,
+    },
     div, img,
     prelude::*,
     px,
@@ -90,6 +93,20 @@ pub fn provider_title(
         .child(name)
 }
 
+pub fn init(cx: &mut App) {
+    gpui::init(cx);
+    let light: ThemeConfig =
+        serde_json::from_str(include_str!("../assets/themes/macos-classic-light.json"))
+            .expect("Invalid macOS Classic Light theme");
+    Theme::update(cx, |theme| {
+        // GPUI retains the previous shadow setting when a theme omits it.
+        Rc::make_mut(&mut theme.dark_theme)
+            .shadow
+            .get_or_insert(theme.shadow);
+        theme.apply_config(&Rc::new(light));
+    });
+}
+
 pub fn apply_theme_mode(mode: ThemeMode, window: Option<&mut Window>, cx: &mut App) {
     if cx.theme().mode != mode {
         Theme::change(mode, window, cx);
@@ -102,7 +119,10 @@ pub fn sync_window_theme<V: 'static>(
     cx: &mut Context<V>,
 ) {
     fn sync(settings: &gpui::Entity<AppSettings>, window: &mut Window, cx: &mut App) {
-        let mode = settings.read(cx).theme(cx).resolve_mode(window.appearance());
+        let mode = settings
+            .read(cx)
+            .theme(cx)
+            .resolve_mode(window.appearance());
         apply_theme_mode(mode, Some(window), cx);
     }
 
@@ -147,7 +167,11 @@ pub fn window_title(title: &'static str) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AssetSource as _, assets::IconName as AssetIconName, component::{IconName, IconNamed as _}};
+    use gpui::{
+        AssetSource as _,
+        assets::IconName as AssetIconName,
+        component::{IconName, IconNamed as _},
+    };
 
     use super::AppAssets;
 
