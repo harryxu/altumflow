@@ -1,3 +1,4 @@
+mod about;
 mod general;
 pub(crate) mod preferences;
 mod speech;
@@ -401,6 +402,10 @@ impl AppSettings {
         Self::open_section(settings, Section::General, cx)
     }
 
+    pub fn open_about(settings: Entity<Self>, cx: &mut App) -> Task<bool> {
+        Self::open_section(settings, Section::About, cx)
+    }
+
     pub fn open_provider(settings: Entity<Self>, provider: ProviderId, cx: &mut App) -> Task<bool> {
         Self::open_section(settings, Section::Provider(provider), cx)
     }
@@ -523,6 +528,7 @@ enum Section {
     General,
     Speech,
     Provider(ProviderId),
+    About,
 }
 
 impl Section {
@@ -530,6 +536,7 @@ impl Section {
         match self {
             Self::General => "settings-page-general".to_owned(),
             Self::Speech => "settings-page-speech".to_owned(),
+            Self::About => "settings-page-about".to_owned(),
             Self::Provider(id) => format!("settings-page-{}", id.as_str()),
         }
     }
@@ -574,6 +581,7 @@ impl Render for SettingsWindow {
         let query = self.search_input.read(cx).value().to_string();
         let general_matches = GeneralSettings::has_match(&query);
         let speech_matches = self.settings.read(cx).speech.has_match(&query);
+        let about_matches = about::has_match(&query);
         let matching_providers: Vec<ProviderId> = self
             .settings
             .read(cx)
@@ -588,6 +596,7 @@ impl Render for SettingsWindow {
         let selected_visible = match self.selected {
             Section::General => general_matches,
             Section::Speech => speech_matches,
+            Section::About => about_matches,
             Section::Provider(id) => matching_providers.contains(&id),
         };
         let effective_selected = if selected_visible {
@@ -597,7 +606,11 @@ impl Render for SettingsWindow {
         } else if speech_matches {
             Some(Section::Speech)
         } else {
-            matching_providers.first().copied().map(Section::Provider)
+            matching_providers
+                .first()
+                .copied()
+                .map(Section::Provider)
+                .or_else(|| about_matches.then_some(Section::About))
         };
 
         let search_header = div()
@@ -676,6 +689,16 @@ impl Render for SettingsWindow {
             );
         }
 
+        if about_matches {
+            sidebar_menu = sidebar_menu.child(
+                SidebarMenuItem::new("About")
+                    .id("about")
+                    .icon(IconName::Info)
+                    .active(effective_selected == Some(Section::About))
+                    .on_click(cx.listener(|view, _, _, cx| view.select(Section::About, cx))),
+            );
+        }
+
         let sidebar = Sidebar::new("settings-sidebar")
             .w(relative(1.))
             .border_0()
@@ -696,6 +719,7 @@ impl Render for SettingsWindow {
                         .child(GeneralSettings::render_config_button(&self.general))
                         .into_any_element(),
                     Section::Speech => heading("Speech").into_any_element(),
+                    Section::About => heading("About").into_any_element(),
                     Section::Provider(id) => match self.find_provider(id) {
                         Some((entry, _)) => {
                             let provider = entry.provider();
@@ -710,6 +734,7 @@ impl Render for SettingsWindow {
                         GeneralSettings::render_panel(&self.general, &query, cx).into_any_element()
                     }
                     Section::Speech => self.render_speech(window, cx),
+                    Section::About => about::render(cx).into_any_element(),
                     Section::Provider(id) => match self.find_provider(id) {
                         Some((_, panel)) => panel.render(&query, cx),
                         None => div().into_any_element(),

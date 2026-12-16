@@ -12,8 +12,9 @@ Manual end-to-end verification for Altumflow on macOS (see [ADR 0009](adr/0009-m
 ## 2. Menu bar interactions
 
 - [ ] **Left-click** the menu bar icon → opens the Translation popup directly with an empty source field (does not auto-fill selected text).
-- [ ] **Right-click** (or `Control+Left-click`) the menu bar icon → opens the menu with `Open Translation`, `Settings`, and `Quit`.
+- [ ] **Right-click** (or `Control+Left-click`) the menu bar icon → opens the menu with `Open Translation`, `Settings`, `About`, and `Quit`.
 - [ ] Click `Settings` → opens and focuses the Settings window.
+- [ ] Click `About` → opens Settings on the About panel. Repeat with a Settings search active and confirm the same window comes forward with the search cleared.
 - [ ] Click `Quit` → exits cleanly and removes the menu bar icon.
 
 ## 3. Global shortcut and Settings recorder

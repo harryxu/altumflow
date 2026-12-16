@@ -74,6 +74,7 @@ pub enum Command {
     Translate,
     TranslateSelection,
     OpenSettings,
+    OpenAbout,
     Quit,
 }
 
@@ -83,6 +84,7 @@ impl Command {
             Self::Translate => b't',
             Self::TranslateSelection => b'a',
             Self::OpenSettings => b's',
+            Self::OpenAbout => b'b',
             Self::Quit => b'q',
         }
     }
@@ -155,6 +157,7 @@ impl Instance {
                         b't' => Command::Translate,
                         b'a' => Command::TranslateSelection,
                         b's' => Command::OpenSettings,
+                        b'b' => Command::OpenAbout,
                         b'q' => Command::Quit,
                         _ => continue,
                     };
@@ -221,6 +224,7 @@ mod tests {
             Command::Translate,
             Command::TranslateSelection,
             Command::OpenSettings,
+            Command::OpenAbout,
             Command::Quit,
         ] {
             assert!(Instance::acquire_in(&dir, Some(expected)).unwrap().is_none());

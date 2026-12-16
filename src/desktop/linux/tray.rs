@@ -95,6 +95,7 @@ impl Tray for AltumflowTray {
         [
             ("Open Translation", Command::Translate),
             ("Settings", Command::OpenSettings),
+            ("About", Command::OpenAbout),
             ("Quit", Command::Quit),
         ]
         .into_iter()

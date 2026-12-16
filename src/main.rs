@@ -131,10 +131,14 @@ fn main() -> Result<()> {
                             selection = reader;
                             result.map_err(|error| SharedString::from(error.to_string()))
                         }
-                        Command::OpenSettings => {
+                        Command::OpenSettings | Command::OpenAbout => {
                             cx.update(|cx| {
                                 cx.activate(true);
-                                AppSettings::open(settings.clone(), cx)
+                                if command == Command::OpenAbout {
+                                    AppSettings::open_about(settings.clone(), cx)
+                                } else {
+                                    AppSettings::open(settings.clone(), cx)
+                                }
                             })
                             .await;
                             continue;

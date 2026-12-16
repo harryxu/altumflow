@@ -196,6 +196,9 @@ mod tests {
             IconName::Search.path(),
             IconName::Settings.path(),
             IconName::Globe.path(),
+            IconName::Info.path(),
+            IconName::Github.path(),
+            IconName::ExternalLink.path(),
             IconName::Close.path(),
             IconName::Copy.path(),
         ];

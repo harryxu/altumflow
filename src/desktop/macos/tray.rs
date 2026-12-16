@@ -52,7 +52,7 @@ pub(crate) struct MenuItemSpec {
     pub(crate) command: Command,
 }
 
-pub(crate) const MENU_ITEMS: [MenuItemSpec; 3] = [
+pub(crate) const MENU_ITEMS: [MenuItemSpec; 4] = [
     MenuItemSpec {
         label: "Open Translation",
         tag: 1,
@@ -64,8 +64,13 @@ pub(crate) const MENU_ITEMS: [MenuItemSpec; 3] = [
         command: Command::OpenSettings,
     },
     MenuItemSpec {
-        label: "Quit",
+        label: "About",
         tag: 3,
+        command: Command::OpenAbout,
+    },
+    MenuItemSpec {
+        label: "Quit",
+        tag: 4,
         command: Command::Quit,
     },
 ];
@@ -330,7 +335,7 @@ mod tests {
     #[test]
     fn menu_items_match_expected_labels_and_dispatch_commands() {
         let labels: Vec<&str> = MENU_ITEMS.iter().map(|item| item.label).collect();
-        assert_eq!(labels, vec!["Open Translation", "Settings", "Quit"]);
+        assert_eq!(labels, vec!["Open Translation", "Settings", "About", "Quit"]);
 
         let (sender, receiver) = async_channel::bounded(4);
         for item in MENU_ITEMS {

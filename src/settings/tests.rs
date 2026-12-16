@@ -1078,12 +1078,12 @@ async fn speech_persists_the_selected_provider_and_its_own_settings(cx: &mut Tes
 }
 
 #[gpui::test]
-async fn speech_link_clears_an_unrelated_search_in_the_existing_window(cx: &mut TestAppContext) {
+async fn about_and_speech_links_clear_search_and_reuse_the_settings_window(cx: &mut TestAppContext) {
     let (settings, open) = cx.update(|cx| {
         crate::ui::init(cx);
         bind_keys(cx);
         let settings = cx.new(|cx| AppSettings::with_config(ConfigFile::default(), cx));
-        let open = AppSettings::open(settings.clone(), cx);
+        let open = AppSettings::open_about(settings.clone(), cx);
         (settings, open)
     });
     assert!(open.await);
@@ -1098,6 +1098,11 @@ async fn speech_link_clears_an_unrelated_search_in_the_existing_window(cx: &mut 
                 .unwrap()
         })
         .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("about-license").is_some());
+    })
+    .unwrap();
     type_search(handle, &view, "font", cx);
     let open = cx.update(|cx| AppSettings::open_speech(settings.clone(), cx));
     assert!(open.await);
@@ -1109,6 +1114,20 @@ async fn speech_link_clears_an_unrelated_search_in_the_existing_window(cx: &mut 
         assert!(view.search_input.read(cx).value().is_empty());
         assert!(view.selected == Section::Speech);
         assert!(window.try_find("open-config-directory").is_none());
+    })
+    .unwrap();
+
+    type_search(handle, &view, "font size", cx);
+    let open = cx.update(|cx| AppSettings::open_about(settings.clone(), cx));
+    assert!(open.await);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let view = view.read(cx);
+        assert!(view.search_input.read(cx).value().is_empty());
+        assert!(view.selected == Section::About);
+        assert!(window.try_find("about-license").is_some());
     })
     .unwrap();
 }
@@ -1197,6 +1216,51 @@ async fn edge_speech_restores_rates_and_each_language_voice(cx: &mut TestAppCont
         assert_eq!(
             window.find("edge-voice-Chinese").value(),
             Some("Xiaoxiao (zh-CN)")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+async fn about_page_is_searchable_and_opens_project_links(cx: &mut TestAppContext) {
+    use gpui::test::{TestEventExt, TestQueryExt};
+
+    let (handle, view, _) = open_settings(cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let about = window.find_by_label("About").bounds().center();
+        window.pointer_down(about, gpui::MouseButton::Left, cx);
+        window.pointer_up(about, gpui::MouseButton::Left, cx);
+        window.render_frame(cx);
+        window.click("about-copy-version", cx);
+    })
+    .unwrap();
+    let version = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+
+    for (id, url) in [
+        ("about-github", "https://github.com/harryxu/altumflow"),
+        (
+            "about-issues",
+            "https://github.com/harryxu/altumflow/issues/new",
+        ),
+        ("about-license", "https://www.gnu.org/licenses/gpl-3.0.html"),
+    ] {
+        cx.update_window(handle, |_, window, cx| window.click(id, cx))
+            .unwrap();
+        assert_eq!(cx.opened_url().as_deref(), Some(url));
+    }
+
+    type_search(handle, &view, "font size", cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("about-license").is_none());
+    })
+    .unwrap();
+    type_search(handle, &view, "GPL", cx);
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(
+            window.find("about-license").label(),
+            Some(env!("CARGO_PKG_LICENSE"))
         );
     })
     .unwrap();
