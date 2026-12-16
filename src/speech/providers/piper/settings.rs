@@ -6,7 +6,7 @@ use std::{
     },
 };
 
-use super::{PiperBackend, VOICES, Voice};
+use super::{PiperBackend, VOICES, Voice, runtime};
 use crate::speech::{
     SpeechError, SpeechProvider, SpeechProviderId, SpeechSession,
     settings::{SpeechProviderSettings, SpeechSettingsChanged},
@@ -114,11 +114,12 @@ impl Downloads {
         cx.notify();
         let (tx, rx) = async_channel::bounded(1);
         let work = cx.background_spawn(async move {
+            let progress = |bytes| {
+                let _ = tx.try_send(bytes);
+            };
             match package {
-                Package::Runtime => super::install(&root, &cancel),
-                Package::Voice(voice) => voice.download(&root, &cancel, |bytes| {
-                    let _ = tx.try_send(bytes);
-                }),
+                Package::Runtime => runtime::install(&root, &cancel, progress),
+                Package::Voice(voice) => voice.download(&root, &cancel, progress),
             }
         });
         cx.spawn(async move |downloads, cx| {
@@ -187,25 +188,24 @@ impl Render for Panel {
                 .gap(px(8.))
                 .when_some(current, |row, transfer| {
                     let progress = Progress::new("piper-progress").w(px(64.)).small();
-                    row.child(match package {
-                        Package::Runtime => progress
-                            .loading(true)
-                            .accessibility_label("Installing Piper"),
-                        Package::Voice(v) => progress
-                            .loading(transfer.bytes == 0)
-                            .value(transfer.bytes as f32 * 100. / v.bytes as f32)
-                            .accessibility_label(format!("Downloading {}", v.name)),
-                    })
+                    let (size, label) = match package {
+                        Package::Runtime => (runtime::BYTES, "Installing Piper".to_owned()),
+                        Package::Voice(v) => {
+                            (Some(v.download_size()), format!("Downloading {}", v.name))
+                        }
+                    };
+                    let fraction = size.map_or(0., |total| transfer.bytes as f32 / total as f32);
+                    row.child(
+                        progress
+                            .loading(fraction == 0.)
+                            .value(100. * fraction)
+                            .accessibility_label(label),
+                    )
                 })
                 .child(button)
         };
 
         let installed = super::installed(&root);
-        let instructions = if cfg!(target_os = "linux") {
-            "Piper reads text locally. Installation uses uv to set up Python and Piper. Playback requires PortAudio."
-        } else {
-            "Piper reads text locally. Installation uses uv to set up Python and Piper."
-        };
         let setup = div()
             .flex()
             .items_center()
@@ -219,16 +219,17 @@ impl Render for Panel {
                 } else {
                     "Install Piper"
                 },
-            ))
-            .child(
-                Button::new("piper-uv")
-                    .link()
-                    .small()
-                    .label("Get uv")
-                    .on_click(|_, _, cx| {
-                        cx.open_url("https://docs.astral.sh/uv/getting-started/installation/")
-                    }),
-            );
+            ));
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        let setup = setup.child(
+            Button::new("piper-uv")
+                .link()
+                .small()
+                .label("Get uv")
+                .on_click(|_, _, cx| {
+                    cx.open_url("https://docs.astral.sh/uv/getting-started/installation/")
+                }),
+        );
         let runtime = GroupBox::new()
             .id("piper-runtime")
             .outline()
@@ -238,7 +239,7 @@ impl Render for Panel {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(div().text_color(muted).child(instructions))
+                    .child(div().text_color(muted).child(runtime::INSTRUCTIONS))
                     .child(setup),
             );
 
@@ -247,7 +248,7 @@ impl Render for Panel {
             let status = if ready {
                 "Downloaded".to_owned()
             } else {
-                format!("{:.1} MB", voice.bytes as f64 / 1_000_000.)
+                format!("{:.1} MB", voice.download_size() as f64 / 1_000_000.)
             };
             let card = Button::new(format!("piper-card-{}", voice.id))
                 .link()

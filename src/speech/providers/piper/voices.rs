@@ -106,7 +106,19 @@ impl Voice {
         root.join(format!("{}.onnx.json", self.id))
     }
 
+    pub fn download_size(self) -> u64 {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if self.language == Language::Japanese {
+            return self.bytes + super::runtime::DICTIONARY_BYTES;
+        }
+        self.bytes
+    }
+
     pub fn installed(self, root: &Path) -> bool {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if self.language == Language::Japanese && !super::runtime::dictionary_installed(root) {
+            return false;
+        }
         [
             (self.model(root), self.bytes),
             (self.config(root), self.config_bytes),
@@ -144,35 +156,17 @@ impl Voice {
                 self.folder,
                 path.file_name().unwrap().to_string_lossy()
             );
-            let mut curl = Command::new("curl");
-            curl.args([
-                "-q",
-                "--fail",
-                "--silent",
-                "--location",
-                "--proto",
-                "=https",
-                "--connect-timeout",
-                "20",
-                "--max-time",
-                "900",
-                "--max-filesize",
-            ])
-            .arg(bytes.to_string())
-            .arg("--output")
-            .arg(path)
-            .arg(url);
-            run(
-                &mut curl,
-                cancel,
-                || {
-                    if let Ok(meta) = model.metadata() {
-                        progress(meta.len());
-                    }
-                },
-                "Could not download the voice. Check curl and your connection.",
-            )?;
-            verify(path, bytes, hash)?;
+            download_file(&url, path, bytes, hash, cancel, |n| {
+                if path == &model {
+                    progress(n);
+                }
+            })?;
+        }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if self.language == Language::Japanese {
+            super::runtime::install_dictionary(root, staging.path(), cancel, |n| {
+                progress(self.bytes + n)
+            })?;
         }
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled.".into());
@@ -184,7 +178,46 @@ impl Voice {
     }
 }
 
-fn verify(path: &Path, size: u64, expected: &str) -> Result<(), String> {
+pub(super) fn download_file(
+    url: &str,
+    path: &Path,
+    bytes: u64,
+    hash: &str,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u64),
+) -> Result<(), String> {
+    let mut curl = Command::new("curl");
+    curl.args([
+        "-q",
+        "--fail",
+        "--silent",
+        "--location",
+        "--proto",
+        "=https",
+        "--connect-timeout",
+        "20",
+        "--max-time",
+        "900",
+        "--max-filesize",
+    ])
+    .arg(bytes.to_string())
+    .arg("--output")
+    .arg(path)
+    .arg(url);
+    run(
+        &mut curl,
+        cancel,
+        || {
+            if let Ok(meta) = path.metadata() {
+                progress(meta.len());
+            }
+        },
+        "Could not download Piper data. Check curl and your connection.",
+    )?;
+    verify(path, bytes, hash)
+}
+
+pub(super) fn verify(path: &Path, size: u64, expected: &str) -> Result<(), String> {
     let mut hash = Sha256::new();
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut buf = [0u8; 32768];
@@ -203,7 +236,7 @@ fn verify(path: &Path, size: u64, expected: &str) -> Result<(), String> {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     if count != size || digest != expected {
-        return Err("The downloaded voice failed verification. Please retry.".into());
+        return Err("The Piper download failed verification. Please retry.".into());
     }
     Ok(())
 }

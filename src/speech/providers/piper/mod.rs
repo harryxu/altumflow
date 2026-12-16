@@ -1,4 +1,11 @@
 //! A local Piper process lives only as long as the popup's speech session.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod runtime;
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[path = "python.rs"]
+mod runtime;
+pub use runtime::installed;
+
 mod settings;
 mod voices;
 
@@ -6,11 +13,11 @@ pub(super) use settings::PiperSettings;
 pub use voices::{VOICES, Voice};
 
 use std::{
-    env, fs,
+    env,
     io::{self, Read, Write},
     os::{fd::OwnedFd, unix::net::UnixStream},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -24,7 +31,10 @@ use crate::speech::{Playback, SpeechBackend, SpeechCompletion, SpeechError, Spee
 
 const INSTALL: SpeechError = SpeechError::Configuration("Install Piper in Speech settings.");
 const INTERRUPTED: SpeechError = SpeechError::Runtime("Piper playback was interrupted.");
-const WORKER: &str = include_str!("worker.py");
+
+pub fn install(root: &Path, cancel: &AtomicBool) -> Result<(), String> {
+    runtime::install(root, cancel, |_| {})
+}
 
 pub fn data_dir() -> Option<PathBuf> {
     env::var_os("XDG_DATA_HOME")
@@ -32,67 +42,6 @@ pub fn data_dir() -> Option<PathBuf> {
         .filter(|p| p.is_absolute())
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
         .map(|dir| dir.join("altumflow/piper"))
-}
-
-fn python(root: &Path) -> PathBuf {
-    root.join("runtime/bin/python3")
-}
-
-pub fn installed(root: &Path) -> bool {
-    python(root).is_file() && root.join("runtime/ready").is_file()
-}
-
-pub fn install(root: &Path, cancel: &AtomicBool) -> Result<(), String> {
-    fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    let uv = env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".local/bin/uv"))
-        .into_iter()
-        .chain([
-            PathBuf::from("/opt/homebrew/bin/uv"),
-            PathBuf::from("/usr/local/bin/uv"),
-        ])
-        .find(|p| p.is_file())
-        .unwrap_or_else(|| PathBuf::from("uv"));
-    let runtime = root.join("runtime");
-    let reinstall = python(root).is_file();
-    if !reinstall {
-        let mut create = Command::new(&uv);
-        create
-            .args(["--no-config", "venv", "--python", "3.11"])
-            .arg(&runtime);
-        voices::run(
-            &mut create,
-            cancel,
-            || {},
-            "Could not create the Piper environment. Install uv and retry.",
-        )?;
-    }
-    let mut install = Command::new(uv);
-    install
-        .env("UV_HTTP_TIMEOUT", "180")
-        .args(["--no-config", "pip", "install", "--python"])
-        .arg(python(root))
-        .args([
-            "--only-binary",
-            ":all:",
-            "piper-tts[ja]==1.9.2",
-            "sounddevice==0.5.3",
-        ]);
-    // An interrupted reinstall may have replaced only part of the environment.
-    let ready = runtime.join("ready");
-    if ready.exists() {
-        fs::remove_file(&ready).map_err(|e| e.to_string())?;
-    }
-    if reinstall {
-        install.arg("--reinstall");
-    }
-    voices::run(
-        &mut install,
-        cancel,
-        || {},
-        "Could not install Piper. Check uv and your connection.",
-    )?;
-    fs::write(ready, b"1.9.2").map_err(|e| e.to_string())
 }
 
 fn choose(request: &SpeechRequest) -> Result<Voice, SpeechError> {
@@ -194,8 +143,7 @@ impl Engine {
         socket
             .set_write_timeout(Some(Duration::from_millis(40)))
             .map_err(|_| INTERRUPTED)?;
-        let process = Command::new(python(root))
-            .args(["-I", "-B", "-u", "-c", WORKER])
+        let process = runtime::command(root)
             .arg(voice.model(root))
             .current_dir(root)
             .stdin(Stdio::from(OwnedFd::from(
@@ -259,9 +207,7 @@ impl Engine {
                         ));
                     }
                     b'I' => {
-                        return Err(SpeechError::Configuration(
-                            "Check the Piper installation and PortAudio in Speech settings.",
-                        ));
+                        return Err(SpeechError::Configuration(runtime::ERROR));
                     }
                     b'A' => {
                         return Err(SpeechError::Runtime(

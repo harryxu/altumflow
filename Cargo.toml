@@ -23,7 +23,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
 futures-lite = "2"
 ksni = { version = "0.3.7", default-features = false, features = ["async-io"] }
-rustix = { version = "1", features = ["event", "pipe"] }
+rustix = { version = "1", features = ["event", "pipe", "fs"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

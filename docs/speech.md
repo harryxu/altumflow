@@ -311,4 +311,12 @@ If the count stays above zero, look for a reference in application settings, a g
 
 The [registry](../src/speech/providers/mod.rs) includes Piper on Linux and macOS in both debug and release builds. The macOS guard applies to the native speech provider.
 
-The [Piper backend](../src/speech/providers/piper/mod.rs) uses `std::os::unix::net::UnixStream::pair()` to send text to the [Python worker](../src/speech/providers/piper/worker.py) and receive playback updates. A Windows port needs a channel that works on Windows and can interrupt the worker while it loads a model or synthesizes audio.
+The [Piper backend](../src/speech/providers/piper/mod.rs) uses a Unix socket pair to send one JSON line per reading and receive progress and completion bytes. Linux x86_64 starts the [Rust worker](../src/speech/providers/piper/worker/src/main.rs). Other supported targets use the [Python worker](../src/speech/providers/piper/worker.py). The popup session reuses the process for the same voice. Cancellation terminates the child even during model loading or inference. A Windows port needs an interruptible transport available on Windows.
+
+#### Linux x86_64 runtime
+
+Run `scripts/package-piper-linux.sh` on Linux x86_64 with Rust, ALSA development files, GCC/G++, CMake 3.26+, Ninja, curl, tar and zip. The script verifies the upstream archives and builds libpiper 1.9.2, eSpeak NG, OpenJTalk and the standalone Rust worker. The ZIP includes ONNX Runtime, eSpeak NG data and license files. Build on the oldest supported distribution to set the glibc and libstdc++ baseline.
+
+The output is `target/altumflow-piper-1.9.2-linux-x86_64.zip`. Pin its byte count and SHA-256 in [runtime.rs](../src/speech/providers/piper/runtime.rs) before building Altumflow. Builds with different toolchains can produce different hashes. Publish that exact file in the `harryxu/altumflow` GitHub release tagged `piper-1.9.2` with the corresponding sources and build instructions. Use a new release tag for changed artifacts so existing clients retain their pinned download.
+
+**Install Piper** checks for the ZIP under `$XDG_DATA_HOME/altumflow/piper` (default `~/.local/share/altumflow/piper`) first. Debug builds also look in the checkout’s `target/` directory. Otherwise the installer fetches the release asset. All paths use the same verification, staged extraction and worker self-check before the atomic switch to `native/`. The previous Python setup lives in `runtime/`. Voice files remain at the top level. Japanese installs only the dictionary files and license from the pinned pyopenjtalk-plus wheel into `openjtalk/` beside the model.

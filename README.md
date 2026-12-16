@@ -92,9 +92,9 @@ macOS Speech uses `AVSpeechSynthesizer` locally. Choose a source language to ove
 
 Altumflow includes Piper in both debug and release builds on Linux and macOS. [Windows support](docs/speech.md#piper-platform-support) would require changes to how Altumflow communicates with Piper.
 
-1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and `curl`. Linux also needs the PortAudio shared library (`portaudio` on Arch Linux or `libportaudio2` on Debian).
-2. Open **Settings > Speech**, select **Piper**, and click **Install Piper**. Altumflow uses uv to create a separate Python 3.11 environment and install [Piper](https://github.com/OHF-Voice/piper1-gpl), Japanese pronunciation support, and sounddevice. On Apple silicon, this environment takes about 500 MB of disk space before you add voices.
-3. Under **Voices**, click **Download** beside each source language you want to hear. Click a voice name to open its [model card](https://huggingface.co/rhasspy/piper-voices) and check the license. Each download includes a model and its configuration, about 63–77 MB in total.
+1. Install `curl`. Linux x86_64 uses a native Rust worker with ALSA playback. On macOS and other Linux architectures, install [uv](https://docs.astral.sh/uv/getting-started/installation/) as well. Those Linux builds also require PortAudio.
+2. Open **Settings > Speech**, select **Piper**, and click **Install Piper**. On Linux x86_64 this installs the [native runtime](docs/speech.md#piper-platform-support) (about 18 MB). If upgrading from the Python engine, install the native engine once. Other platforms use a dedicated Python 3.11 environment.
+3. Under **Voices**, click **Download** beside each source language you want to hear. Click a voice name to open its [model card](https://huggingface.co/rhasspy/piper-voices) and check the license. Each model and configuration uses about 63–77 MB. On Linux x86_64 Japanese also downloads a 33 MB archive for the OpenJTalk dictionary. Download Japanese again if upgrading from Python.
 4. In the translation popup, choose the source language and click **Read aloud**. You can disconnect from the network after setup. Piper processes the text locally.
 
 Piper offers Lessac for English, Huayan for Chinese, Hi-Fi Captain for Japanese, KSS for Korean, SIWIS for French, and Thorsten for German. **Auto detect** uses the writing system and common words. It can miss short French or German phrases and treats Han characters alone as Chinese. Choose the source language explicitly to override a guess.
