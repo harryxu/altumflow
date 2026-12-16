@@ -82,7 +82,7 @@ The source field and each completed translation have a Copy button below their t
 
 ### Read aloud
 
-On macOS, open **Settings > Speech**, select **macOS Speech**, and choose a speaking rate. Type a word or sentence in the source field and click the speaker beside Copy. You can listen before pressing Enter. Click **Stop** to interrupt playback.
+On macOS, **macOS Speech** is enabled by default. In **Settings > Speech**, choose **Slow**, **Normal**, or **Fast**. Select **None** in the provider menu to turn speech off. Type a word or sentence in the source field and click the speaker beside Copy. You can listen before pressing Enter. Click **Stop** to interrupt playback.
 
 Altumflow uses `AVSpeechSynthesizer` locally. Choose a source language to override automatic detection, especially for short words and characters shared by Chinese and Japanese. If a voice is missing, [add it in macOS Accessibility settings](https://support.apple.com/guide/mac-help/mchlp2290/mac). Closing the popup releases its speech session.
 

@@ -485,6 +485,7 @@ impl AppSettings {
                     focus_handle.focus(window, cx);
                     SettingsWindow {
                         selected: initial_section,
+                        speech_select: None,
                         speech_panel: None,
                         search_input,
                         focus_handle,
@@ -518,6 +519,7 @@ impl Section {
 
 pub(crate) struct SettingsWindow {
     selected: Section,
+    speech_select: Option<Entity<speech::ProviderSelect>>,
     speech_panel: Option<gpui::AnyView>,
     search_input: Entity<InputState>,
     focus_handle: FocusHandle,
@@ -844,3 +846,5 @@ fn heading(label: &'static str) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::choose_speech_provider;

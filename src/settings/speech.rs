@@ -12,9 +12,10 @@ use altumflow::speech::{
 use gpui::{
     AnyElement, App, Context, EventEmitter, Window,
     component::{
+        IndexPath,
         alert::Alert,
         group_box::{GroupBox, GroupBoxVariants},
-        radio::{Radio, RadioGroup},
+        select::{Select, SelectEvent, SelectState},
     },
     div,
     prelude::*,
@@ -23,6 +24,9 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::{AppSettings, ConfigFile, SettingsWindow, matches_query};
+use crate::ui::SelectOption;
+
+pub(super) type ProviderSelect = SelectState<Vec<SelectOption<Option<SpeechProviderId>>>>;
 
 pub(crate) struct SpeechChanged;
 impl EventEmitter<SpeechChanged> for AppSettings {}
@@ -44,9 +48,15 @@ impl SpeechPreferences {
             #[cfg(debug_assertions)]
             mock::local_api(config.clone(), saved),
         ];
-        let selected = saved["speech"]["provider"]
-            .as_str()
-            .and_then(|id| providers.iter().position(|p| p.provider().id.0 == id));
+        // An explicit null means the user chose None. Only default a missing key.
+        let id = match saved["speech"].get("provider") {
+            Some(value) => value.as_str(),
+            #[cfg(target_os = "macos")]
+            None => Some(macos::ID),
+            #[cfg(not(target_os = "macos"))]
+            None => None,
+        };
+        let selected = id.and_then(|id| providers.iter().position(|p| p.provider().id.0 == id));
         Self {
             config,
             providers,
@@ -135,28 +145,39 @@ impl SettingsWindow {
             self.speech_panel = Some(provider.open_panel(changed, window, cx));
         }
 
-        let choices = RadioGroup::vertical("speech-providers")
-            .selected_index(Some(selected.map_or(0, |index| index + 1)))
-            .child(Radio::new("speech-none").label("None"))
-            .children(
-                providers
-                    .iter()
-                    .map(|p| Radio::new(format!("speech-{}", p.id.0)).label(p.name)),
-            )
-            .on_change(cx.listener(move |view, &index: &usize, _, cx| {
-                let selected = index.checked_sub(1);
-                if selected == view.settings.read(cx).speech.selected {
+        let select = self.speech_select.get_or_insert_with(|| {
+            let mut items = vec![SelectOption {
+                label: "None",
+                value: None,
+            }];
+            items.extend(providers.into_iter().map(|provider| SelectOption {
+                label: provider.name,
+                value: Some(provider.id),
+            }));
+            let index = IndexPath::new(selected.map_or(0, |i| i + 1));
+            let state = cx.new(|cx| SelectState::new(items, Some(index), window, cx));
+            cx.subscribe(&state, |view, _, event, cx| {
+                let SelectEvent::Confirm(Some(id)) = event else {
+                    return;
+                };
+                let current = view.settings.read(cx).speech.selected();
+                if current.map(|p| p.provider().id) == *id {
                     return;
                 }
-                let id = selected.map(|i| providers[i].id);
                 view.settings.update(cx, |settings, cx| {
-                    settings.speech.select(id, cx);
+                    settings.speech.select(*id, cx);
                     cx.emit(SpeechChanged);
                     cx.notify();
                 });
                 view.speech_panel = None;
                 cx.notify();
-            }));
+            })
+            .detach();
+            state
+        });
+        let choices = Select::new(select)
+            .id("speech-providers")
+            .accessibility_label("Speech provider");
 
         let options =
             div()
@@ -183,5 +204,34 @@ impl SettingsWindow {
             )
             .children(self.speech_panel.clone())
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speech_defaults_only_when_the_provider_key_is_absent() {
+        let selected = |saved: Value| {
+            SpeechPreferences::load(ConfigFile::default(), &saved)
+                .selected()
+                .map(|provider| provider.provider().id.0)
+        };
+        let default = if cfg!(target_os = "macos") {
+            Some("macos-speech")
+        } else {
+            None
+        };
+        assert_eq!(selected(Value::Null), default);
+        assert_eq!(
+            selected(json!({"speech": {"macos-speech": {"rate": 0.75}}})),
+            default
+        );
+        assert_eq!(selected(json!({"speech": {"provider": null}})), None);
+        assert_eq!(
+            selected(json!({"speech": {"provider": "unavailable"}})),
+            None
+        );
     }
 }

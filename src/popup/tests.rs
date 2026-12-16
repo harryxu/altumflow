@@ -916,7 +916,24 @@ fn resolves_saved_popup_placement_across_multiple_displays() {
 
 #[gpui::test]
 async fn speech_checks_configuration_on_click_and_opens_speech_settings(cx: &mut TestAppContext) {
-    let (popup, backend) = open_popup(None, cx).await;
+    let backend = Arc::new(RecordingBackend::default());
+    let (popup, _, settings) = open_popup_with(
+        None,
+        ConfigFile::default(),
+        vec![StubProviderSettings::new(STUB_READY, "Ready Stub", backend.clone())],
+        cx,
+    )
+    .await;
+    if cfg!(target_os = "macos") {
+        assert!(cx.update(|cx| AppSettings::open_speech(settings, cx)).await);
+        let panel = cx.windows().into_iter().find(|w| *w != popup).unwrap();
+        crate::settings::choose_speech_provider(panel, "None", cx);
+        cx.update_window(panel, |_, window, cx| {
+            window.click("close-settings", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
     cx.update_window(popup, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("speak-source").disabled(), Some(true));
@@ -939,10 +956,8 @@ async fn speech_checks_configuration_on_click_and_opens_speech_settings(cx: &mut
     cx.update_window(settings, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("open-config-directory").is_none());
-        #[cfg(debug_assertions)]
-        assert!(window.try_find("speech-mock-model").is_some());
-        #[cfg(not(debug_assertions))]
-        assert!(window.try_find("speech-mock-model").is_none());
+        #[cfg(any(debug_assertions, target_os = "macos"))]
+        assert_eq!(window.find("speech-providers").value(), Some("None"));
         window.click((gpui::ElementId::from("general"), "0"), cx);
         assert!(window.try_find("open-config-directory").is_some());
     })
@@ -974,9 +989,8 @@ async fn speech_plays_unsubmitted_text_and_cancels_on_edits_replay_and_replaceme
     let open = cx.update(|cx| AppSettings::open_speech(settings.clone(), cx));
     assert!(open.await);
     let panel = cx.windows().into_iter().find(|w| *w != popup).unwrap();
+    crate::settings::choose_speech_provider(panel, "Mock local model", cx);
     cx.update_window(panel, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("speech-mock-model", cx);
         window.click("mock-model-toggle", cx);
         window.click("close-settings", cx);
     })

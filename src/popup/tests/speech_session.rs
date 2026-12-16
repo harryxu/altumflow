@@ -158,9 +158,8 @@ async fn speech_session_is_invalidated_when_the_model_is_removed(cx: &mut TestAp
     cx.run_until_parked();
     assert!(cx.update(|cx| AppSettings::open_speech(settings, cx)).await);
     let panel = cx.windows().into_iter().find(|w| *w != popup).unwrap();
+    crate::settings::choose_speech_provider(panel, "Mock local model", cx);
     cx.update_window(panel, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("speech-mock-model", cx);
         window.click("mock-model-toggle", cx);
     })
     .unwrap();

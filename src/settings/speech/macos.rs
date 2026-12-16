@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 
 use super::ConfigFile;
 
-const ID: &str = "macos-speech";
-const RATES: [(f32, &str); 3] = [(0.75, "0.75×"), (1.0, "1×"), (1.25, "1.25×")];
+pub(super) const ID: &str = "macos-speech";
+const RATES: [(f32, &str); 3] = [(0.75, "Slow"), (1.0, "Normal"), (1.25, "Fast")];
 
 pub(super) fn provider(config: ConfigFile, saved: &Value) -> Rc<dyn SpeechProviderSettings> {
     let saved_rate = saved["speech"][ID]["rate"].as_f64();

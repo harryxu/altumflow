@@ -1135,6 +1135,36 @@ async fn font_size_slider_adjusts_between_16_and_32_and_persists(cx: &mut TestAp
     let _ = std::fs::remove_dir_all(dir);
 }
 
+pub(crate) fn choose_speech_provider(handle: AnyWindowHandle, label: &str, cx: &mut TestAppContext) {
+    use altumflow::speech::settings::SpeechSettings;
+    let providers = SpeechPreferences::load(ConfigFile::default(), &serde_json::Value::Null)
+        .providers();
+    let index = |name: &str| {
+        std::iter::once("None")
+            .chain(providers.iter().map(|p| p.name))
+            .position(|choice| choice == name)
+            .unwrap()
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let current = index(window.find("speech-providers").value().unwrap());
+        let target = index(label);
+        window.click("speech-providers", cx);
+        for _ in 0..current.abs_diff(target) {
+            window.press(if current < target { "down" } else { "up" }, cx);
+        }
+        window.press("enter", cx);
+    })
+    .unwrap();
+    // Select defers its confirmation until the list update has finished.
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("speech-providers").value(), Some(label));
+    })
+    .unwrap();
+}
+
 #[cfg(target_os = "macos")]
 #[gpui::test]
 async fn macos_speech_saves_the_rate_and_invalidates_the_session(cx: &mut TestAppContext) {
@@ -1149,8 +1179,19 @@ async fn macos_speech_saves_the_rate_and_invalidates_the_session(cx: &mut TestAp
     type_search(handle, &view, "macOS Speech", cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        assert_eq!(window.find("speech-providers").value(), Some("macOS Speech"));
+        assert_eq!(window.find("macos-speech-rate-0.75").label(), Some("Slow"));
+        assert_eq!(window.find("macos-speech-rate-1").label(), Some("Normal"));
+        assert_eq!(window.find("macos-speech-rate-1.25").label(), Some("Fast"));
+    })
+    .unwrap();
+    choose_speech_provider(handle, "None", cx);
+    cx.update_window(handle, |_, window, _| {
         assert!(window.try_find("macos-speech-rate-1").is_none());
-        window.click("speech-macos-speech", cx);
+    })
+    .unwrap();
+    choose_speech_provider(handle, "macOS Speech", cx);
+    cx.update_window(handle, |_, window, _| {
         assert_eq!(window.find("macos-speech-rate-1").checked(), Some(true));
     })
     .unwrap();
@@ -1193,13 +1234,15 @@ async fn speech_persists_the_selected_provider_and_its_own_settings(cx: &mut Tes
     let (handle, view, settings) =
         open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
     type_search(handle, &view, "speech", cx);
+    choose_speech_provider(handle, "Mock local model", cx);
     cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
         assert!(settings.read(cx).open_speech_session(cx).is_err());
-        window.click("speech-mock-model", cx);
         window.click("mock-model-toggle", cx);
         assert!(settings.read(cx).open_speech_session(cx).is_ok());
-        window.click("speech-mock-api", cx);
+    })
+    .unwrap();
+    choose_speech_provider(handle, "Mock local API", cx);
+    cx.update_window(handle, |_, window, cx| {
         assert!(window.try_find("mock-model-toggle").is_none());
         assert!(settings.read(cx).open_speech_session(cx).is_err());
         window.click("mock-endpoint", cx);
@@ -1220,14 +1263,15 @@ async fn speech_persists_the_selected_provider_and_its_own_settings(cx: &mut Tes
         let restored = cx.new(|cx| AppSettings::with_config(config.clone(), cx));
         assert!(restored.read(cx).open_speech_session(cx).is_ok());
     });
-    cx.update_window(handle, |_, window, cx| {
-        window.click("speech-mock-model", cx);
-        assert!(settings.read(cx).open_speech_session(cx).is_ok());
-        window.click("speech-none", cx);
-        assert!(settings.read(cx).open_speech_session(cx).is_err());
-    })
-    .unwrap();
+    choose_speech_provider(handle, "Mock local model", cx);
+    assert!(cx.update(|cx| settings.read(cx).open_speech_session(cx).is_ok()));
+    choose_speech_provider(handle, "None", cx);
+    assert!(cx.update(|cx| settings.read(cx).open_speech_session(cx).is_err()));
     assert!(config.load()["speech"]["provider"].is_null());
+    cx.update(|cx| {
+        let restored = cx.new(|cx| AppSettings::with_config(config.clone(), cx));
+        assert!(restored.read(cx).open_speech_session(cx).is_err());
+    });
     std::fs::remove_dir_all(dir).unwrap();
 }
 
