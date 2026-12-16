@@ -126,7 +126,7 @@ impl ProviderPanel for StubPanel {
 struct FakePopupHost {
     manages_dismiss_and_pin: bool,
     fail_pin: bool,
-    pin_calls: Mutex<Vec<(bool, bool)>>,
+    mode_calls: Mutex<Vec<(PopupMode, bool)>>,
 }
 
 impl PopupHost for FakePopupHost {
@@ -134,8 +134,8 @@ impl PopupHost for FakePopupHost {
         self.manages_dismiss_and_pin
     }
 
-    fn set_pinned(&self, pinned: bool, auto_dismiss: bool) -> anyhow::Result<()> {
-        self.pin_calls.lock().unwrap().push((pinned, auto_dismiss));
+    fn set_mode(&self, mode: PopupMode, auto_dismiss: bool) -> anyhow::Result<()> {
+        self.mode_calls.lock().unwrap().push((mode, auto_dismiss));
         if self.fail_pin {
             anyhow::bail!("fake compositor pin error");
         }
@@ -460,7 +460,7 @@ async fn popup_preferences_persist_to_injected_config_file(cx: &mut TestAppConte
     });
     cx.update(|cx| {
         let settings = reloaded.read(cx);
-        assert!(settings.popup_pinned());
+        assert!(settings.popup_mode().is_pinned());
         assert!(!settings.provider_expanded(STUB_READY));
     });
 
@@ -548,8 +548,8 @@ async fn drag_reorders_providers_persists_and_preserves_translations(cx: &mut Te
         assert!(window.try_find("provider-drag-stub-a").is_none());
         assert!(window.try_find("provider-drag-stub-c").is_none());
 
-        // Hovering Stub C's header reveals its drag handle and hides its provider icon.
-        window.hover("provider-header-stub-c", cx);
+        // Hovering Stub C's icon reveals its drag handle and hides its provider icon.
+        window.hover("provider-icon-stub-c", cx);
         assert!(window.try_find("provider-icon-stub-a").is_some());
         assert!(window.try_find("provider-drag-stub-a").is_none());
         assert!(window.try_find("provider-icon-stub-c").is_none());
@@ -637,7 +637,7 @@ async fn single_visible_provider_hides_drag_handle(cx: &mut TestAppContext) {
         assert!(window.try_find("provider-icon-stub-ready").is_some());
         assert!(window.try_find("provider-drag-stub-ready").is_none());
 
-        window.hover("provider-header-stub-ready", cx);
+        window.hover("provider-icon-stub-ready", cx);
         assert!(window.try_find("provider-icon-stub-ready").is_some());
         assert!(window.try_find("provider-drag-stub-ready").is_none());
     })
@@ -645,14 +645,14 @@ async fn single_visible_provider_hides_drag_handle(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn header_hover_switches_provider_icon_and_drag_handle(cx: &mut TestAppContext) {
+async fn only_hovering_provider_name_or_icon_reveals_drag_handle(cx: &mut TestAppContext) {
     let stub_a = ProviderId("stub-a");
     let stub_c = ProviderId("stub-c");
     let providers = vec![
         StubProviderSettings::new(stub_a, "Stub A", Arc::new(RecordingBackend::default())),
         StubProviderSettings::new(stub_c, "Stub C", Arc::new(RecordingBackend::default())),
     ];
-    let (handle, _, _) = open_popup_with(
+    let (handle, _, settings) = open_popup_with(
         Some(Language::English),
         ConfigFile::default(),
         providers,
@@ -678,12 +678,14 @@ async fn header_hover_switches_provider_icon_and_drag_handle(cx: &mut TestAppCon
         let header_bounds = window.find("provider-header-stub-a").bounds();
         let icon_bounds = window.find("provider-icon-stub-a").bounds();
 
-        // Moving to the right edge of Stub A's header (chevron area) swaps its icon for the drag handle in place.
+        // Hovering the empty space in the middle leaves the icon in place.
+        window.hover("provider-header-stub-a", cx);
+        assert!(window.try_find("provider-icon-stub-a").is_some());
+        assert!(window.try_find("provider-drag-stub-a").is_none());
+
+        // Move onto the name, past the icon and its 8 px gap.
         window.pointer_move(
-            point(
-                header_bounds.origin.x + header_bounds.size.width - px(8.),
-                header_bounds.center().y,
-            ),
+            point(icon_bounds.right() + px(12.), icon_bounds.center().y),
             None,
             cx,
         );
@@ -694,8 +696,23 @@ async fn header_hover_switches_provider_icon_and_drag_handle(cx: &mut TestAppCon
         assert!(window.try_find("provider-icon-stub-c").is_some());
         assert!(window.try_find("provider-drag-stub-c").is_none());
 
-        // Moving to Stub C's header switches the handle to Stub C and restores Stub A's icon.
-        window.hover("provider-header-stub-c", cx);
+        window.pointer_move(
+            point(header_bounds.right() - px(16.), header_bounds.center().y),
+            None,
+            cx,
+        );
+        assert!(window.try_find("provider-icon-stub-a").is_some());
+        assert!(window.try_find("provider-drag-stub-a").is_none());
+
+        window.hover("provider-icon-stub-a", cx);
+        assert!(window.try_find("provider-drag-stub-a").is_some());
+        window.hover("provider-header-stub-a", cx);
+        assert!(window.try_find("provider-icon-stub-a").is_some());
+        assert!(window.try_find("provider-drag-stub-a").is_none());
+
+        // Moving directly between icons transfers the handle to the next provider.
+        window.hover("provider-icon-stub-a", cx);
+        window.hover("provider-icon-stub-c", cx);
         assert!(window.try_find("provider-icon-stub-a").is_some());
         assert!(window.try_find("provider-drag-stub-a").is_none());
         assert!(window.try_find("provider-icon-stub-c").is_none());
@@ -720,12 +737,17 @@ async fn header_hover_switches_provider_icon_and_drag_handle(cx: &mut TestAppCon
         assert!(window.try_find("provider-icon-stub-c").is_some());
         assert!(window.try_find("provider-drag-stub-a").is_none());
         assert!(window.try_find("provider-drag-stub-c").is_none());
+
+        window.click("provider-header-stub-a", cx);
+        assert!(!settings.read(cx).provider_expanded(stub_a));
     })
     .unwrap();
 }
 
 #[gpui::test]
-async fn failed_host_pin_shows_warning_without_touching_compositor(cx: &mut TestAppContext) {
+async fn failed_window_mode_change_shows_warning_without_touching_compositor(
+    cx: &mut TestAppContext,
+) {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -735,7 +757,7 @@ async fn failed_host_pin_shows_warning_without_touching_compositor(cx: &mut Test
     let host = Arc::new(FakePopupHost {
         manages_dismiss_and_pin: false,
         fail_pin: true,
-        pin_calls: Mutex::new(Vec::new()),
+        mode_calls: Mutex::new(Vec::new()),
     });
     let providers = vec![StubProviderSettings::new(
         STUB_READY,
@@ -754,18 +776,21 @@ async fn failed_host_pin_shows_warning_without_touching_compositor(cx: &mut Test
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(view.read(cx).pin_warning, None);
+        assert_eq!(view.read(cx).mode_warning, None);
         window.click("pin", cx);
     })
     .unwrap();
     cx.run_until_parked();
 
-    assert_eq!(*host.pin_calls.lock().unwrap(), vec![(true, true)]);
+    assert_eq!(
+        *host.mode_calls.lock().unwrap(),
+        vec![(PopupMode::AlwaysOnTop, false)]
+    );
     cx.update(|cx| {
-        assert!(settings.read(cx).popup_pinned());
+        assert!(settings.read(cx).popup_mode().is_pinned());
         assert_eq!(
-            view.read(cx).pin_warning,
-            Some("Could not change the window’s stacking order.")
+            view.read(cx).mode_warning,
+            Some("Could not apply the window mode.")
         );
     });
 
@@ -1049,4 +1074,159 @@ async fn speech_plays_unsubmitted_text_and_cancels_on_edits_replay_and_replaceme
         assert_eq!(window.find("speak-source").label(), Some("Read aloud"));
     })
     .unwrap();
+}
+
+#[gpui::test]
+async fn window_menu_preserves_input_and_pin_returns_to_window(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = ConfigFile::with_directory(dir.path().to_owned());
+    let host = Arc::new(FakePopupHost::default());
+    let (handle, view, settings) =
+        open_popup_with_host(None, config.clone(), vec![], host.clone(), true, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(view.read(cx).should_auto_dismiss(cx));
+        assert!(!desktop::window_mode::dock_visible(cx));
+        window.input("keep this text", cx);
+        window.click("popup", cx);
+        window.render_frame(cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(settings.read(cx).popup_mode(), PopupMode::Window);
+        assert!(!view.read(cx).should_auto_dismiss(cx));
+        assert!(desktop::window_mode::dock_visible(cx));
+        assert_eq!(
+            view.read(cx).source.read(cx).value().as_ref(),
+            "keep this text"
+        );
+        window.click("pin", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(settings.read(cx).popup_mode(), PopupMode::AlwaysOnTop);
+        assert!(!desktop::window_mode::dock_visible(cx));
+        let restored = cx.new(|cx| AppSettings::with_providers(config.clone(), vec![], cx));
+        assert_eq!(restored.read(cx).popup_mode(), PopupMode::AlwaysOnTop);
+        assert_eq!(restored.read(cx).pin_target(), PopupMode::Window);
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("pin", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(config.load()["popup"]["mode"], "window");
+    assert_eq!(
+        *host.mode_calls.lock().unwrap(),
+        vec![
+            (PopupMode::Window, false),
+            (PopupMode::AlwaysOnTop, false),
+            (PopupMode::Window, false)
+        ]
+    );
+    cx.update_window(handle, |_, window, cx| {
+        assert!(desktop::window_mode::dock_visible(cx));
+        assert_eq!(
+            view.read(cx).source.read(cx).value().as_ref(),
+            "keep this text"
+        );
+        window.remove_window();
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| desktop::window_mode::dock_visible(cx)));
+}
+
+#[gpui::test]
+async fn restored_window_and_settings_share_dock_visibility(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = ConfigFile::with_directory(dir.path().to_owned());
+    config
+        .save_section(&["popup"], serde_json::json!({"pinned": true}))
+        .unwrap();
+    cx.update(|cx| {
+        let legacy = cx.new(|cx| AppSettings::with_providers(config.clone(), vec![], cx));
+        assert_eq!(legacy.read(cx).popup_mode(), PopupMode::AlwaysOnTop);
+        assert_eq!(legacy.read(cx).pin_target(), PopupMode::Popup);
+        legacy
+            .update(cx, |settings, cx| {
+                settings.set_popup_mode(PopupMode::Window, cx)
+            })
+            .unwrap();
+    });
+    let (handle, view, settings) = open_popup_with_host(
+        None,
+        config,
+        vec![],
+        Arc::new(FakePopupHost::default()),
+        true,
+        cx,
+    )
+    .await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(settings.read(cx).popup_mode(), PopupMode::Window);
+        assert!(desktop::window_mode::dock_visible(cx));
+        window.render_frame(cx);
+        window.click("settings", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let other = cx
+        .windows()
+        .into_iter()
+        .find(|window| *window != handle)
+        .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |popup, cx| {
+            popup.set_mode(PopupMode::AlwaysOnTop, window, cx)
+        });
+        assert!(desktop::window_mode::dock_visible(cx));
+        view.update(cx, |popup, cx| {
+            popup.set_mode(PopupMode::Window, window, cx)
+        });
+    })
+    .unwrap();
+    cx.update_window(other, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        assert!(desktop::window_mode::dock_visible(cx));
+        view.update(cx, |popup, cx| popup.set_mode(PopupMode::Popup, window, cx));
+        assert!(view.read(cx).should_auto_dismiss(cx));
+        assert!(!desktop::window_mode::dock_visible(cx));
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+async fn only_popup_mode_closes_on_focus_loss(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, view, _) = open_popup_with_host(
+        None,
+        ConfigFile::with_directory(dir.path().to_owned()),
+        vec![],
+        Arc::new(FakePopupHost::default()),
+        true,
+        cx,
+    )
+    .await;
+    let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+    for mode in [PopupMode::Window, PopupMode::AlwaysOnTop, PopupMode::Popup] {
+        cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
+            view.update(cx, |popup, cx| popup.set_mode(mode, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        visual.deactivate_window();
+        cx.run_until_parked();
+        assert_eq!(cx.windows().contains(&handle), mode != PopupMode::Popup);
+    }
 }

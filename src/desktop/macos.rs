@@ -7,7 +7,7 @@ use anyhow::Result;
 use async_channel::Sender;
 
 use super::{
-    AutostartHost, Command, PopupHost,
+    AutostartHost, Command, PopupHost, PopupMode,
     shortcut::{GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost},
 };
 
@@ -56,8 +56,8 @@ impl PopupHost for SystemPopupHost {
         false
     }
 
-    fn set_pinned(&self, pinned: bool, _auto_dismiss: bool) -> Result<()> {
-        window::set_popup_pinned(pinned)
+    fn set_mode(&self, mode: PopupMode, _auto_dismiss: bool) -> Result<()> {
+        window::set_popup_mode(mode)
     }
 }
 

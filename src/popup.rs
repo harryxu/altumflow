@@ -24,7 +24,7 @@ use gpui::{
 };
 
 use crate::{
-    desktop::{APP_ID, PopupHost},
+    desktop::{self, APP_ID, PopupHost, PopupMode},
     settings::{AppSettings, ProviderChanged, SpeechChanged},
     translation::{
         Language, MAX_SOURCE_BYTES, ProviderId, overflow_removal_range,
@@ -122,11 +122,11 @@ pub struct Popup {
     target_language: Entity<LanguageSelect>,
     first_render: Option<Instant>,
     auto_dismiss: bool,
-    pin_warning: Option<&'static str>,
-    pin_generation: u64,
-    pin_task: Option<Task<()>>,
+    mode_warning: Option<&'static str>,
+    mode_generation: u64,
+    mode_task: Option<Task<()>>,
     drag: ProviderDragState,
-    hovered_header: Option<ProviderId>,
+    hovered_title: Option<ProviderId>,
 }
 
 impl Popup {
@@ -216,7 +216,8 @@ impl Popup {
                         let session = session.borrow();
                         (session.source, session.target)
                     };
-                    let initial_pinned = settings.read(cx).popup_pinned();
+                    let initial_mode = settings.read(cx).popup_mode();
+                    desktop::set_window_in_dock(window, initial_mode == PopupMode::Window, cx);
                     let source_language = Self::language_select(true, initial_source, window, cx);
                     let target_language =
                         Self::language_select(false, Some(initial_target), window, cx);
@@ -237,8 +238,8 @@ impl Popup {
                             let provider = event.0;
                             popup.tasks.remove(&provider);
                             popup.result_views.remove(&provider);
-                            if popup.hovered_header == Some(provider) {
-                                popup.hovered_header = None;
+                            if popup.hovered_title == Some(provider) {
+                                popup.hovered_title = None;
                             }
                             let should_translate = {
                                 let settings = popup.settings.read(cx);
@@ -295,18 +296,20 @@ impl Popup {
                         })
                         .detach();
                     }
-                    if !host.manages_dismiss_and_pin_on_open() {
+                    let managed = host.manages_dismiss_and_pin_on_open();
+                    let restore_mode = !managed && initial_mode != PopupMode::Popup;
+                    if !managed {
                         let mut has_focused = window.is_window_active();
-                        let mut restore_pin = initial_pinned;
+                        let mut restore_on_focus = restore_mode && !has_focused;
                         cx.observe_window_activation(
                             window,
                             move |popup: &mut Self, window, cx| {
                                 if window.is_window_active() {
                                     has_focused = true;
-                                    if std::mem::take(&mut restore_pin)
-                                        && popup.settings.read(cx).popup_pinned()
+                                    if std::mem::take(&mut restore_on_focus)
+                                        && popup.settings.read(cx).popup_mode() == initial_mode
                                     {
-                                        popup.apply_pin(true, cx);
+                                        popup.apply_mode(initial_mode, cx);
                                     }
                                 } else if popup.should_auto_dismiss(cx)
                                     && has_focused
@@ -331,12 +334,15 @@ impl Popup {
                         target_language,
                         first_render: None,
                         auto_dismiss,
-                        pin_warning: None,
-                        pin_generation: 0,
-                        pin_task: None,
+                        mode_warning: None,
+                        mode_generation: 0,
+                        mode_task: None,
                         drag: ProviderDragState::default(),
-                        hovered_header: None,
+                        hovered_title: None,
                     };
+                    if restore_mode && window.is_window_active() {
+                        popup.apply_mode(initial_mode, cx);
+                    }
                     popup.replace(source, started, window, cx);
                     popup
                 })
@@ -345,7 +351,10 @@ impl Popup {
     }
 
     fn should_auto_dismiss(&self, cx: &App) -> bool {
-        self.auto_dismiss && !self.settings.read(cx).popup_pinned()
+        self.settings
+            .read(cx)
+            .popup_mode()
+            .auto_dismiss(self.auto_dismiss)
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -378,25 +387,30 @@ impl Popup {
         .detach();
     }
 
-    fn apply_pin(&mut self, pinned: bool, cx: &mut Context<Self>) {
-        self.pin_generation += 1;
-        let generation = self.pin_generation;
-        self.pin_warning = None;
+    fn apply_mode(&mut self, mode: PopupMode, cx: &mut Context<Self>) {
+        self.mode_generation += 1;
+        let generation = self.mode_generation;
+        self.mode_warning = None;
         let host = self.host.clone();
-        let auto_dismiss = self.auto_dismiss;
-        let request = cx
-            .background_executor()
-            .spawn(async move { host.set_pinned(pinned, auto_dismiss) });
-        self.pin_task = Some(cx.spawn(async move |popup, cx| {
-            let result = request.await;
+        let auto_dismiss = mode.auto_dismiss(self.auto_dismiss);
+        // Serialize compositor requests so rapid switches finish in selection order.
+        let previous = self.mode_task.take();
+        self.mode_task = Some(cx.spawn(async move |popup, cx| {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            let result = cx
+                .background_executor()
+                .spawn(async move { host.set_mode(mode, auto_dismiss) })
+                .await;
             let _ = popup.update(cx, |popup, cx| {
-                if popup.pin_generation != generation {
+                if popup.mode_generation != generation {
                     return;
                 }
                 if let Err(error) = result {
-                    eprintln!("Could not change popup stacking order: {error:#}");
-                    if popup.pin_warning.is_none() {
-                        popup.pin_warning = Some("Could not change the window’s stacking order.");
+                    eprintln!("Could not change window mode: {error:#}");
+                    if popup.mode_warning.is_none() {
+                        popup.mode_warning = Some("Could not apply the window mode.");
                     }
                 }
                 cx.notify();
@@ -405,14 +419,19 @@ impl Popup {
         cx.notify();
     }
 
-    fn set_pinned(&mut self, pinned: bool, cx: &mut Context<Self>) {
-        self.apply_pin(pinned, cx);
+    fn set_mode(&mut self, mode: PopupMode, window: &Window, cx: &mut Context<Self>) {
+        let previous = self.settings.read(cx).popup_mode();
+        if previous == mode {
+            return;
+        }
         let save_result = self
             .settings
-            .update(cx, |settings, cx| settings.set_popup_pinned(pinned, cx));
+            .update(cx, |settings, cx| settings.set_popup_mode(mode, cx));
+        desktop::set_window_in_dock(window, mode == PopupMode::Window, cx);
+        self.apply_mode(mode, cx);
         if let Err(error) = save_result {
-            eprintln!("Could not save popup pin: {error}");
-            self.pin_warning = Some("Could not save the pin setting for next time.");
+            eprintln!("Could not save window mode: {error}");
+            self.mode_warning = Some("Could not save the window mode for next time.");
         }
     }
 
@@ -558,16 +577,16 @@ impl Popup {
         cx.notify();
     }
 
-    fn set_hovered_header(
+    fn set_hovered_title(
         &mut self,
         provider: ProviderId,
         hovered: bool,
         cx: &mut Context<Self>,
     ) {
         let changed = if hovered {
-            self.hovered_header.replace(provider) != Some(provider)
-        } else if self.hovered_header == Some(provider) {
-            self.hovered_header = None;
+            self.hovered_title.replace(provider) != Some(provider)
+        } else if self.hovered_title == Some(provider) {
+            self.hovered_title = None;
             true
         } else {
             false

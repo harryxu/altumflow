@@ -1,3 +1,4 @@
+use crate::desktop::PopupMode;
 use anyhow::{Result, bail};
 use dispatch2::DispatchQueue;
 use gpui::DisplayId;
@@ -16,18 +17,22 @@ pub(crate) struct WindowPolicy {
     pub(crate) collection_behavior: NSWindowCollectionBehavior,
 }
 
-pub(crate) fn window_policy(pinned: bool) -> WindowPolicy {
-    if pinned {
-        WindowPolicy {
+pub(crate) fn window_policy(mode: PopupMode) -> WindowPolicy {
+    match mode {
+        PopupMode::Popup => WindowPolicy {
+            level: NSNormalWindowLevel,
+            collection_behavior: NSWindowCollectionBehavior::MoveToActiveSpace,
+        },
+        PopupMode::Window => WindowPolicy {
+            level: NSNormalWindowLevel,
+            collection_behavior: NSWindowCollectionBehavior::Managed
+                | NSWindowCollectionBehavior::ParticipatesInCycle,
+        },
+        PopupMode::AlwaysOnTop => WindowPolicy {
             level: NSFloatingWindowLevel,
             collection_behavior: NSWindowCollectionBehavior::CanJoinAllSpaces
                 | NSWindowCollectionBehavior::FullScreenAuxiliary,
-        }
-    } else {
-        WindowPolicy {
-            level: NSNormalWindowLevel,
-            collection_behavior: NSWindowCollectionBehavior::MoveToActiveSpace,
-        }
+        },
     }
 }
 
@@ -52,8 +57,8 @@ fn find_popup_window(mtm: MainThreadMarker) -> Option<Retained<NSWindow>> {
         .find(|window| window.title().to_string() == POPUP_WINDOW_TITLE)
 }
 
-pub(super) fn set_popup_pinned(pinned: bool) -> Result<()> {
-    let policy = window_policy(pinned);
+pub(super) fn set_popup_mode(mode: PopupMode) -> Result<()> {
+    let policy = window_policy(mode);
     on_main_thread(move |mtm| {
         let Some(window) = find_popup_window(mtm) else {
             bail!("Could not find the Altumflow translation popup window");
@@ -164,7 +169,7 @@ mod tests {
 
     #[test]
     fn maps_pin_state_to_macos_window_level_and_space_behavior() {
-        let pinned = window_policy(true);
+        let pinned = window_policy(PopupMode::AlwaysOnTop);
         assert_eq!(pinned.level, NSFloatingWindowLevel);
         assert!(
             pinned
@@ -177,7 +182,20 @@ mod tests {
                 .contains(NSWindowCollectionBehavior::FullScreenAuxiliary)
         );
 
-        let unpinned = window_policy(false);
+        let window = window_policy(PopupMode::Window);
+        assert_eq!(window.level, NSNormalWindowLevel);
+        assert!(
+            window
+                .collection_behavior
+                .contains(NSWindowCollectionBehavior::ParticipatesInCycle)
+        );
+        assert!(
+            !window
+                .collection_behavior
+                .contains(NSWindowCollectionBehavior::CanJoinAllSpaces)
+        );
+
+        let unpinned = window_policy(PopupMode::Popup);
         assert_eq!(unpinned.level, NSNormalWindowLevel);
         assert!(
             unpinned

@@ -1,6 +1,6 @@
 # Integrate macOS desktop activation, selection capture, and popup behavior
 
-Altumflow runs on macOS as a menu-bar-only accessory application (`NSStatusItem`, hidden from the Dock) with the same single-process resident model as Linux ([ADR 0008](0008-defer-two-process-architecture-until-gpui-fast-cold-start.md)). While the Settings window is open, Altumflow temporarily switches to a regular activation policy (`NSApplicationActivationPolicy::Regular`) so the app appears in the Dock and `Cmd+Tab` switcher, returning to accessory mode when Settings closes. Desktop integration lives behind platform seams outside the translation workflow ([ADR 0004](0004-separate-desktop-integration-from-translation.md)).
+Altumflow runs on macOS as a menu-bar-only accessory application (`NSStatusItem`, hidden from the Dock) with the same single-process resident model as Linux ([ADR 0008](0008-defer-two-process-architecture-until-gpui-fast-cold-start.md)). While Settings or a translation window in Window mode is open, Altumflow temporarily switches to a regular activation policy (`NSApplicationActivationPolicy::Regular`) so the app appears in the Dock and `Cmd+Tab` switcher, returning to accessory mode when the last of these windows closes. Desktop integration lives behind platform seams outside the translation workflow ([ADR 0004](0004-separate-desktop-integration-from-translation.md)).
 
 ## Selection capture
 
@@ -18,7 +18,7 @@ macOS deliberately keeps `~/.config/altumflow` and `~/.local/share/altumflow` (r
 
 ## Translation popup and window conventions
 
-The translation popup mirrors [ADR 0001](0001-wayland-selection-and-activation.md): centered on first open, remembers size and position within the same resident session, auto-dismisses on focus loss, closes on `Esc` or `Cmd+W`, and focuses and replaces its contents when re-triggered. Pinning elevates the popup to a floating window level visible over active and full-screen Spaces. Both the translation popup and Settings keep macOS native traffic-light buttons, and the macOS translation popup omits the redundant top-right close button. App shortcuts adapt to macOS conventions (`Cmd+Shift+C` to copy translation, `Cmd+W` to close, `Cmd+,` to open Settings).
+The translation popup mirrors [ADR 0001](0001-wayland-selection-and-activation.md): centered on first open, remembers size and position within the same resident session, auto-dismisses on focus loss in Popup mode, closes on `Esc` or `Cmd+W`, and focuses and replaces its contents when re-triggered. Window mode keeps the existing window open at the normal level and includes it in window cycling. Pinning elevates the popup to a floating window level visible over active and full-screen Spaces. Both the translation popup and Settings keep macOS native traffic-light buttons, and the macOS translation popup omits the redundant top-right close button. App shortcuts adapt to macOS conventions (`Cmd+Shift+C` to copy translation, `Cmd+W` to close, `Cmd+,` to open Settings).
 
 ## Considered Options
 

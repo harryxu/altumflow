@@ -24,7 +24,15 @@ use crate::{
 
 icon_assets!(
     ExtraIcons,
-    [ArrowLeftRight, Earth, GripVertical, Pin, Square, Volume2]
+    [
+        AppWindow,
+        ArrowLeftRight,
+        Earth,
+        GripVertical,
+        Pin,
+        Square,
+        Volume2
+    ]
 );
 
 /// Application asset source bundling component defaults and the extra
@@ -178,6 +186,7 @@ mod tests {
     #[test]
     fn loads_all_used_popup_and_settings_icons() {
         let paths = [
+            AssetIconName::AppWindow.path(),
             AssetIconName::ArrowLeftRight.path(),
             AssetIconName::Earth.path(),
             AssetIconName::GripVertical.path(),

@@ -16,6 +16,8 @@ Keep each speech provider in `src/speech/providers/<provider>/`. Put playback co
 
 ## Tests
 
+Always use the repository's `target/codex` build directory for every `cargo test` invocation, including filtered tests and retries. From the repository root, run `CARGO_TARGET_DIR=target/codex cargo test`. From a subdirectory, set `CARGO_TARGET_DIR` to the absolute path of the same directory. This keeps test builds separate from the user's `cargo run` cache.
+
 Write portable tests in Rust and run them with `cargo test`. Use GPUI Kit's headless test support for shared desktop UI behavior. Keep this suite independent of desktop compositors, system clipboards, and other OS-specific services. Use shell scripts only for end-to-end tests that require a specific desktop environment, such as Hyprland window rules or Wayland selection capture.
 
 ## Agent skills

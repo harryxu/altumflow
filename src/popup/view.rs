@@ -8,11 +8,12 @@ use gpui::{
         Disableable, LogicalStyledExt as _, MotionReveal, StyledExt as _, h_flex, spring,
     },
     component::{
-        ActiveTheme, Icon, IconName, Sizable,
+        ActiveTheme, Icon, IconName, Selectable, Sizable,
         alert::Alert,
-        button::{Button, ButtonVariants, Toggle, ToggleVariants},
+        button::{Button, ButtonVariants, DropdownButton},
         clipboard::Clipboard,
         input::Textarea,
+        menu::PopupMenuItem,
         scroll::ScrollableElement,
         select::Select,
         spinner::Spinner,
@@ -23,6 +24,7 @@ use gpui::{
 };
 
 use crate::{
+    desktop::PopupMode,
     settings::{AppSettings, ProviderPlacement},
     translation::{MAX_SOURCE_BYTES, ProviderId, clamp_paste_str, workflow::TranslationStatus},
     ui::{provider_icon, provider_title},
@@ -108,7 +110,7 @@ impl Popup {
 
         let provider = settings.provider(id);
         let provider_name = provider.map_or("", |provider| provider.name());
-        let show_drag_handle = reorderable && self.hovered_header == Some(id);
+        let show_drag_handle = reorderable && self.hovered_title == Some(id);
         let leading_slot = if show_drag_handle {
             let settings_entity = self.settings.clone();
             div()
@@ -161,9 +163,15 @@ impl Popup {
             }
         };
         let title = div()
+            .id(format!("provider-title-{}", id.as_str()))
             .flex()
             .items_center()
             .gap(px(8.))
+            .when(reorderable, |title| {
+                title.on_hover(cx.listener(move |popup, hovered: &bool, _, cx| {
+                    popup.set_hovered_title(id, *hovered, cx);
+                }))
+            })
             .child(leading_slot)
             .child(provider_name);
         let content = match self.workflow.status(id) {
@@ -257,11 +265,6 @@ impl Popup {
             .id(format!("provider-header-{}", id.as_str()))
             .test_support()
             .w_full()
-            .when(reorderable, |header| {
-                header.on_hover(cx.listener(move |popup, hovered: &bool, _, cx| {
-                    popup.set_hovered_header(id, *hovered, cx);
-                }))
-            })
             .child(
                 BaseAccordionHeader::new(trigger)
                     .id(("header", 0usize))
@@ -534,11 +537,19 @@ impl Popup {
 
     fn toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let pinned = self.settings.read(cx).popup_pinned();
-        let pin_icon = if pinned {
-            Icon::new(AssetIconName::Pin)
-        } else {
-            Icon::new(AssetIconName::Pin).text_color(theme.muted_foreground)
+        let settings = self.settings.read(cx);
+        let mode = settings.popup_mode();
+        let target = settings.pin_target();
+        let popup = cx.weak_entity();
+        let icon = match mode {
+            PopupMode::Popup => Icon::new(AssetIconName::Pin).text_color(theme.muted_foreground),
+            PopupMode::Window => Icon::new(AssetIconName::AppWindow),
+            PopupMode::AlwaysOnTop => Icon::new(AssetIconName::Pin),
+        };
+        let action = match target {
+            PopupMode::Popup => "Unpin and return to popup",
+            PopupMode::Window => "Unpin and return to window",
+            PopupMode::AlwaysOnTop => "Pin window on top",
         };
         div()
             .flex()
@@ -556,19 +567,39 @@ impl Popup {
                     }),
             )
             .child(
-                Toggle::new("pin")
-                    .icon(pin_icon.small())
+                DropdownButton::new("window-mode")
                     .ghost()
                     .small()
-                    .checked(pinned)
-                    .tooltip(if pinned {
-                        "Unpin window"
-                    } else {
-                        "Pin window on top"
-                    })
-                    .on_click(cx.listener(|popup, pinned: &bool, _, cx| {
-                        popup.set_pinned(*pinned, cx);
-                    })),
+                    .selected(mode.is_pinned())
+                    .menu_accessibility_label("Window mode")
+                    .button(
+                        Button::new("pin")
+                            .icon(icon.small())
+                            .accessibility_label(action)
+                            .tooltip(action)
+                            .on_click(cx.listener(move |popup, _, window, cx| {
+                                popup.set_mode(target, window, cx);
+                            })),
+                    )
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for (choice, label) in [
+                            (PopupMode::Popup, "Popup"),
+                            (PopupMode::Window, "Window"),
+                            (PopupMode::AlwaysOnTop, "Always on Top"),
+                        ] {
+                            let popup = popup.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(label).checked(mode == choice).on_click(
+                                    move |_, window, cx| {
+                                        let _ = popup.update(cx, |popup, cx| {
+                                            popup.set_mode(choice, window, cx);
+                                        });
+                                    },
+                                ),
+                            );
+                        }
+                        menu
+                    }),
             )
             .child(
                 Button::new("settings")
@@ -622,8 +653,8 @@ impl Popup {
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .child(self.toolbar(cx))
             .children(
-                self.pin_warning
-                    .map(|warning| Alert::warning("pin-warning", warning)),
+                self.mode_warning
+                    .map(|warning| Alert::warning("window-mode-warning", warning)),
             )
             .child(self.source_section(cx))
             .child(self.results_scroll(window, cx))

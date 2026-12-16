@@ -25,6 +25,16 @@ Use `./target/release/altumflow` if you built from source and the binary is outs
 
 Altumflow attempts to register a **Translate selection** action through the Global Shortcuts portal. If you set up your own desktop shortcut, bind it to `altumflow translate -s` and use the absolute path if needed. Set `ALTUMFLOW_NO_PORTAL=1` when starting Altumflow to skip portal registration and use only the desktop binding.
 
+### Translation window modes
+
+Use the arrow beside the pin button to choose a mode. Switching modes keeps the current text, translations and window position.
+
+- **Popup** closes when it loses focus. This is the default.
+- **Window** stays open at the normal window level. On macOS, Altumflow appears in the Dock and the Cmd+Tab switcher while this window or Settings is open.
+- **Always on Top** keeps the translation window above other windows on supported desktops.
+
+Click the main button to pin the window. Click it again to return to the previous mode. Altumflow remembers both choices across launches. Existing `popup.pinned` preferences are honored until you choose a mode.
+
 ### Tray icon
 
 On Omarchy, Altumflow installs its symbolic tray icon into

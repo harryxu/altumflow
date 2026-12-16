@@ -17,7 +17,7 @@ pub mod tray;
 pub use selection::Selection;
 
 use super::{
-    APP_ID, AutostartHost, Command, PopupHost,
+    APP_ID, AutostartHost, Command, PopupHost, PopupMode,
     shortcut::{GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost},
 };
 
@@ -134,8 +134,8 @@ impl PopupHost for SystemPopupHost {
         is_hyprland()
     }
 
-    fn set_pinned(&self, pinned: bool, auto_dismiss: bool) -> Result<()> {
-        set_popup_pinned(pinned, auto_dismiss)
+    fn set_mode(&self, mode: PopupMode, auto_dismiss: bool) -> Result<()> {
+        set_popup_pinned(mode.is_pinned(), auto_dismiss)
     }
 }
 
@@ -258,7 +258,7 @@ pub fn cleanup_popup() {
 fn set_popup_pinned(pinned: bool, auto_dismiss: bool) -> Result<()> {
     if is_hyprland() {
         let script = format!(
-            "local policy = altumflow_popup_policy; if not policy or not policy.apply_pin then return false end; policy.pinned = {pinned}; return policy.apply_pin()"
+            "local policy = altumflow_popup_policy; if not policy or not policy.apply_pin then return false end; policy.auto_dismiss = {auto_dismiss}; policy.pinned = {pinned}; return policy.apply_pin()"
         );
         let apply = || -> Result<bool> {
             let output = std::process::Command::new("hyprctl")
@@ -279,7 +279,10 @@ fn set_popup_pinned(pinned: bool, auto_dismiss: bool) -> Result<()> {
     if is_kde() {
         return block_on(kwin::set_popup_pinned(pinned));
     }
-    bail!("This compositor does not support changing the translation popup's stacking order")
+    if pinned {
+        bail!("This compositor does not support changing the translation popup's stacking order")
+    }
+    Ok(())
 }
 
 pub(super) fn instance_directory() -> Result<PathBuf> {

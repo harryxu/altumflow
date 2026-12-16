@@ -162,10 +162,13 @@ fn main() -> Result<()> {
                                 .background_executor()
                                 .spawn(async { desktop::focus_popup() })
                                 .await;
-                        let pinned = cx.update(|cx| settings.read(cx).popup_pinned());
-                        if (focused || pinned)
+                        let mode = cx.update(|cx| settings.read(cx).popup_mode());
+                        if (focused || mode != desktop::PopupMode::Popup)
                             && handle
                                 .update(cx, |_, window, cx| {
+                                    if !focused {
+                                        window.activate_window();
+                                    }
                                     view.update(cx, |popup, cx| {
                                         popup.replace(source.clone(), started, window, cx)
                                     });
@@ -178,10 +181,12 @@ fn main() -> Result<()> {
                         // Reopen on the active desktop when focusing it did not work.
                         let _ = handle.update(cx, |_, window, _| window.remove_window());
                     }
-                    let pinned = cx.update(|cx| settings.read(cx).popup_pinned());
+                    let mode = cx.update(|cx| settings.read(cx).popup_mode());
                     if let Err(error) = cx
                         .background_executor()
-                        .spawn(async move { desktop::prepare_popup(auto_dismiss, pinned) })
+                        .spawn(async move {
+                            desktop::prepare_popup(mode.auto_dismiss(auto_dismiss), mode.is_pinned())
+                        })
                         .await
                     {
                         eprintln!("Could not prepare the translation popup. {error}");

@@ -15,19 +15,21 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod shortcut;
+pub(crate) mod window_mode;
+pub use window_mode::{PopupMode, set_window_in_dock};
 
 #[cfg(target_os = "linux")]
 use linux as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
-pub use platform::{
-    Selection, cleanup_popup, focus_popup, prepare_popup, register_shortcut, set_dock_visible,
-    set_tray_visible, shutdown_shortcuts, shutdown_tray, start_shortcuts, start_tray,
-    system_autostart_host, system_popup_host, system_shortcut_host,
-};
 #[cfg(target_os = "macos")]
 pub use platform::active_display_id;
+pub use platform::{
+    Selection, cleanup_popup, focus_popup, prepare_popup, register_shortcut, set_tray_visible,
+    shutdown_shortcuts, shutdown_tray, start_shortcuts, start_tray, system_autostart_host,
+    system_popup_host, system_shortcut_host,
+};
 
 pub const APP_ID: &str = "io.github.harryxu.Altumflow";
 
@@ -53,9 +55,9 @@ pub trait PopupHost: Send + Sync {
     /// initial pin restoration out-of-process.
     fn manages_dismiss_and_pin_on_open(&self) -> bool;
 
-    /// Applies the popup's always-on-top pin state in the desktop compositor.
+    /// Applies the window mode and focus-loss policy in the desktop compositor.
     /// Call from a background executor because this may perform blocking IPC.
-    fn set_pinned(&self, pinned: bool, auto_dismiss: bool) -> Result<()>;
+    fn set_mode(&self, mode: PopupMode, auto_dismiss: bool) -> Result<()>;
 }
 
 /// Platform-independent seam for managing launch-at-login registration.

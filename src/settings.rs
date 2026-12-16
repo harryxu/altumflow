@@ -26,7 +26,7 @@ use gpui::{
 
 use crate::{
     desktop::{
-        self, AutostartHost,
+        self, AutostartHost, PopupMode,
         shortcut::{GlobalShortcut, GlobalShortcutAction, GlobalShortcutHost},
     },
     translation::{ProviderId, TranslationBackend, TranslationProvider},
@@ -113,7 +113,8 @@ pub struct AppSettings {
     speech: SpeechPreferences,
     providers: Vec<Rc<dyn ProviderSettings>>,
     expanded_providers: HashMap<ProviderId, bool>,
-    popup_pinned: bool,
+    popup_mode: PopupMode,
+    unpinned_mode: PopupMode,
     window: Rc<WindowState>,
 }
 
@@ -171,7 +172,20 @@ impl AppSettings {
                 expanded_providers.insert(id, value);
             }
         }
-        let popup_pinned = saved["popup"]["pinned"].as_bool().unwrap_or_default();
+        let popup = &saved["popup"];
+        let popup_mode = match popup["mode"].as_str() {
+            Some("window") => PopupMode::Window,
+            Some("always_on_top") => PopupMode::AlwaysOnTop,
+            None if popup["pinned"].as_bool() == Some(true) => PopupMode::AlwaysOnTop,
+            _ => PopupMode::Popup,
+        };
+        let unpinned_mode = if popup_mode == PopupMode::Window
+            || (popup_mode.is_pinned() && popup["return_mode"] == "window")
+        {
+            PopupMode::Window
+        } else {
+            PopupMode::Popup
+        };
         for provider in &providers {
             provider.subscribe_changes(cx);
         }
@@ -183,7 +197,8 @@ impl AppSettings {
             config,
             providers,
             expanded_providers,
-            popup_pinned,
+            popup_mode,
+            unpinned_mode,
             window: Rc::default(),
         }
     }
@@ -212,19 +227,40 @@ impl AppSettings {
         self.general.read(cx).shortcut_error()
     }
 
-    pub fn popup_pinned(&self) -> bool {
-        self.popup_pinned
+    pub fn popup_mode(&self) -> PopupMode {
+        self.popup_mode
     }
 
-    pub fn set_popup_pinned(
+    pub fn pin_target(&self) -> PopupMode {
+        if self.popup_mode.is_pinned() {
+            self.unpinned_mode
+        } else {
+            PopupMode::AlwaysOnTop
+        }
+    }
+
+    pub fn set_popup_mode(
         &mut self,
-        pinned: bool,
+        mode: PopupMode,
         cx: &mut Context<Self>,
     ) -> std::io::Result<()> {
-        self.popup_pinned = pinned;
+        self.popup_mode = mode;
+        if !mode.is_pinned() {
+            self.unpinned_mode = mode;
+        }
         cx.notify();
-        self.config
-            .save_section(&["popup"], serde_json::json!({ "pinned": pinned }))
+        let key = |mode| match mode {
+            PopupMode::Popup => "popup",
+            PopupMode::Window => "window",
+            PopupMode::AlwaysOnTop => "always_on_top",
+        };
+        self.config.save_section(
+            &["popup"],
+            serde_json::json!({
+                "mode": key(mode),
+                "return_mode": key(self.unpinned_mode),
+            }),
+        )
     }
 
     pub fn provider_expanded(&self, provider: ProviderId) -> bool {
@@ -407,7 +443,6 @@ impl AppSettings {
                     true
                 }
                 Err(error) => {
-                    desktop::set_dock_visible(false);
                     eprintln!("Could not open Altumflow Settings. {error}");
                     false
                 }
@@ -422,7 +457,6 @@ impl AppSettings {
         cx: &mut App,
     ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<SettingsWindow>)>> {
         let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
-        desktop::set_dock_visible(true);
         gpui::open_window(
             WindowOptions {
                 app_id: Some(SETTINGS_ID.to_owned()),
@@ -437,6 +471,7 @@ impl AppSettings {
             },
             cx,
             move |window, cx| {
+                desktop::set_window_in_dock(window, true, cx);
                 let settings_entity = settings.clone();
                 let settings = settings.read(cx);
                 let general = settings.general.clone();
@@ -515,7 +550,6 @@ pub(crate) struct SettingsWindow {
 impl Drop for SettingsWindow {
     fn drop(&mut self) {
         self.window_state.handle.set(None);
-        desktop::set_dock_visible(false);
     }
 }
 
