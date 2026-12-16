@@ -2,6 +2,9 @@
 
 use crate::Language;
 
+mod audio;
+mod detect;
+pub mod edge;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod piper;

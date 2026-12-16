@@ -1,3 +1,4 @@
+mod edge;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(debug_assertions)]
@@ -45,6 +46,7 @@ impl SpeechPreferences {
             #[cfg(target_os = "macos")]
             macos::provider(config.clone(), saved),
             Rc::new(piper::PiperSettings::default()),
+            edge::provider(config.clone(), saved),
             #[cfg(debug_assertions)]
             mock::local_model(config.clone(), saved),
             #[cfg(debug_assertions)]

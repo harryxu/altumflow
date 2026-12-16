@@ -1344,3 +1344,50 @@ async fn piper_panel_lists_downloads_for_each_source_language(cx: &mut TestAppCo
     })
     .unwrap();
 }
+
+#[gpui::test]
+async fn edge_speech_restores_rates_and_each_language_voice(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = ConfigFile::with_directory(dir.path().to_owned());
+    let (handle, view, settings) =
+        open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
+    type_search(handle, &view, "Edge TTS", cx);
+    choose_speech_provider(handle, "Microsoft Edge TTS", cx);
+    let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+    view.update(cx, |_, cx| {
+        let changes = changes.clone();
+        cx.subscribe(&settings, move |_, _, _: &SpeechChanged, _| {
+            changes.set(changes.get() + 1);
+        })
+        .detach();
+    });
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find("edge-refresh").is_some());
+        for language in altumflow::Language::ALL {
+            let id = format!("edge-voice-{}", language.name());
+            assert!(window.try_find(id).is_some());
+        }
+        assert_eq!(window.find("edge-rate-1").checked(), Some(true));
+        assert_eq!(window.find("edge-voice-English").value(), Some("Jenny (en-US)"));
+        window.click("edge-rate-1.25", cx);
+        window.click("edge-voice-English", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(changes.get(), 2);
+    let saved = config.load();
+    assert_eq!(saved["speech"]["provider"], "edge-tts");
+    assert_eq!(saved["speech"]["edge-tts"]["rate"], 1.25);
+    assert_eq!(saved["speech"]["edge-tts"]["voices"]["English"], "en-US-GuyNeural");
+    let (restored, view, _) =
+        open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
+    type_search(restored, &view, "Speech", cx);
+    cx.update_window(restored, |_, window, _| {
+        assert_eq!(window.find("edge-rate-1.25").checked(), Some(true));
+        assert_eq!(window.find("edge-voice-English").value(), Some("Guy (en-US)"));
+        assert_eq!(window.find("edge-voice-Chinese").value(), Some("Xiaoxiao (zh-CN)"));
+    })
+    .unwrap();
+}
