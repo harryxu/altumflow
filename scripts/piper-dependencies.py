@@ -84,7 +84,7 @@ def main(mode, *args):
                 rev = upstream["tag_name"]
         keys = ["sha256"]
         if name == "ort":
-            keys = ["linux-x64", "osx-arm64"] if update else [args[0]]
+            keys = ["linux-x64", "linux-aarch64", "osx-arm64"] if update else [args[0]]
         new = {"revision": rev}
         for key in keys:
             expected = old[key] if rev == old["revision"] else None

@@ -4,36 +4,36 @@ Status: Accepted.
 
 Previously, each platform resolved upstream releases at build time and used a
 separate release tag derived from its ZIP digest. We now review dependency
-changes independently, publish one worker release for both platforms and
+changes independently, publish one worker release for all three targets and
 automatically pin its verified assets for the next Altumflow build.
 
 ## Update dependencies through pull requests
 
 Commit upstream revisions and archive SHA-256 hashes in
-`scripts/piper-dependencies.toml`. Both platform builds must use the same
-revisions, with separate hashes for the Linux x86_64 and macOS arm64 ONNX Runtime
+`scripts/piper-dependencies.toml`. All three builds must use the same
+revisions, with separate hashes for the Linux x86_64, Linux arm64 and macOS arm64 ONNX Runtime
 archives. Packaging must fail on a missing or mismatched hash. Pinning these
 inputs alone does not guarantee byte-identical builds.
 
 Run `update-piper-dependencies.yml` daily at 00:17 UTC and on manual dispatch.
 Check stable releases of Piper, eSpeak NG, and ONNX Runtime. Prefer the OpenJTalk
 commit specified by the selected Piper release. Use a project script to resolve
-these related revisions and verify both ONNX Runtime assets against upstream
+these related revisions and verify all three ONNX Runtime assets against upstream
 digests. Flag changed hashes for unchanged revisions for investigation.
 
-If revisions change, build both platforms with the proposed pins and run
-`piper-worker --check` on each. Open or refresh a pull request only after both
+If revisions change, build all three targets with the proposed pins and run
+`piper-worker --check` on each. Open or refresh a pull request only after all three
 pass. On failure, report the failed check and leave the committed pins intact.
 Merging the update does not publish a worker.
 
-## Publish one release for both platforms
+## Publish one release for all three targets
 
 Version the worker in its own [Cargo.toml](../../src/speech/providers/piper/worker/Cargo.toml).
 Pushing a `piper-vX.Y.Z` tag matching that version triggers `release-piper.yml`
 in this repository. Manual runs build and verify without publishing.
 
-Build Linux x86_64 and macOS arm64 in parallel from the tagged commit. After
-both self-checks pass, publish one GitHub Release containing both
+Build Linux x86_64, Linux arm64 and macOS arm64 in parallel from the tagged commit. After
+all self-checks pass, publish one GitHub Release containing three
 `altumflow-piper-X.Y.Z-<platform>.zip` files, `SHA256SUMS`, a `manifest.json`
 with version, filenames, sizes and hashes, and corresponding sources and build
 instructions. Keep Altumflow's Latest release unchanged. Never replace published
@@ -44,13 +44,13 @@ archives under an existing tag.
 After publication, the release workflow checks out the default branch and
 requires its worker version to match the release tag. It downloads the published
 manifest and ZIPs, checks the manifest against the digest from the build, and
-verifies both archives against the manifest. It commits only
-[`package.rs`](../../src/speech/providers/piper/package.rs) and
+verifies all three archives against the manifest. It commits only
+[`package.rs`](../../src/speech/providers/piper/package.rs), `package_linux_arm64.rs` and
 [`package_macos.rs`](../../src/speech/providers/piper/package_macos.rs) directly
 to the default branch. These files are generated entirely from verified release
 data. Upstream dependency changes still require a pull request.
 
-Skip the commit when both files already match. Never force-push. A rejected
+Skip the commit when all three files already match. Never force-push. A rejected
 push leaves the release intact and the adoption job can be retried separately.
 
 Keep the [installer](../../src/speech/providers/piper/runtime.rs) pinned to the

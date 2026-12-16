@@ -57,5 +57,5 @@ jobs:
           branch: automation/piper-dependencies
           title: Update Piper dependencies
           commit-message: Update Piper dependencies
-          body: Both native worker builds passed their self-checks. Review the revisions and archive hashes before merging.
+          body: All three native worker builds passed their self-checks. Review the revisions and archive hashes before merging.
           add-paths: scripts/piper-dependencies.toml

@@ -89,6 +89,18 @@ if [[ $platform == macos-arm64 ]]; then
         codesign --verify "$binary"
     done
 else
+    # Reject a mismatched toolchain or library even if the host supports emulation.
+    case "$platform" in
+        linux-arm64) machine=AArch64 ;;
+        linux-x86_64) machine="Advanced Micro Devices X86-64" ;;
+        *) exit 1 ;;
+    esac
+    for binary in "$runtime/piper-worker" "$runtime"/lib/*; do
+        if ! LC_ALL=C readelf -h "$binary" | grep -E "Machine: +$machine$" >/dev/null; then
+            echo "Unexpected architecture for $binary (expected $platform)" >&2
+            exit 1
+        fi
+    done
     export LD_BIND_NOW=1
 fi
 "$runtime/piper-worker" --check

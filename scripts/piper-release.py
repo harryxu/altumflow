@@ -10,7 +10,11 @@ import zipfile
 PROVIDER = Path("src/speech/providers/piper")
 VERSION = tomllib.loads((PROVIDER / "worker/Cargo.toml").read_text())["package"]["version"]
 PROTOCOL = int((PROVIDER / "protocol-version").read_text())
-PLATFORMS = {"linux-x86_64": "package.rs", "macos-arm64": "package_macos.rs"}
+PLATFORMS = {
+    "linux-x86_64": "package.rs",
+    "linux-arm64": "package_linux_arm64.rs",
+    "macos-arm64": "package_macos.rs",
+}
 
 
 def digest(path):

@@ -9,10 +9,16 @@ fn main() {
     let os = env::var("CARGO_CFG_TARGET_OS").expect("CARGO_CFG_TARGET_OS not set");
     let arch = env::var("CARGO_CFG_TARGET_ARCH").expect("CARGO_CFG_TARGET_ARCH not set");
     println!("cargo:rustc-check-cfg=cfg(native_piper)");
-    if matches!(
-        (os.as_str(), arch.as_str()),
-        ("linux", "x86_64") | ("macos", "aarch64")
-    ) {
+    let native_piper = match (os.as_str(), arch.as_str()) {
+        ("linux", "x86_64") | ("macos", "aarch64") => true,
+        ("linux", "aarch64") => {
+            // Keep Python available until the first verified ARM64 release is pinned.
+            println!("cargo:rerun-if-changed=src/speech/providers/piper");
+            PathBuf::from("src/speech/providers/piper/package_linux_arm64.rs").is_file()
+        }
+        _ => false,
+    };
+    if native_piper {
         println!("cargo:rustc-cfg=native_piper");
     }
 

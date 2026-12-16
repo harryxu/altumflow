@@ -17,9 +17,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            platform: linux
+            script: linux
+            platform: linux-x86_64
+          - os: ubuntu-24.04-arm
+            script: linux
+            platform: linux-arm64
           - os: macos-15
-            platform: macos
+            script: macos
+            platform: macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -43,14 +48,14 @@ jobs:
             sudo apt-get install -y libasound2-dev
           fi
       - name: Package and self-check
-        run: scripts/package-piper-${{ matrix.platform }}.sh
+        run: scripts/package-piper-${{ matrix.script }}.sh
       - uses: actions/upload-artifact@v4
         with:
           name: worker-${{ matrix.platform }}
-          path: target/altumflow-piper-*.zip
+          path: target/altumflow-piper-*-${{ matrix.platform }}.zip
           if-no-files-found: error
       - name: Assemble corresponding sources
-        if: runner.os == 'Linux' && !inputs.proposed-pins
+        if: matrix.platform == 'linux-x86_64' && !inputs.proposed-pins
         run: |
           version=$(python3 scripts/piper-release.py validate)
           mkdir -p target/sources/target/piper-inputs
@@ -59,7 +64,7 @@ jobs:
           cargo vendor --locked --manifest-path src/speech/providers/piper/worker/Cargo.toml target/sources/vendor
           tar czf "target/altumflow-piper-$version-sources.tar.gz" -C target/sources .
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux' && !inputs.proposed-pins
+        if: matrix.platform == 'linux-x86_64' && !inputs.proposed-pins
         with:
           name: worker-sources
           path: target/altumflow-piper-*-sources.tar.gz

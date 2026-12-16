@@ -11,8 +11,10 @@ use zip::ZipArchive;
 
 use super::voices::{download_file, run, verify};
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 include!("package.rs");
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+include!("package_linux_arm64.rs");
 #[cfg(target_os = "macos")]
 include!("package_macos.rs");
 
@@ -44,13 +46,19 @@ pub(super) fn command(root: &Path) -> Command {
 
 #[cfg(target_os = "macos")]
 const PLATFORM: &str = "macos-arm64";
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: &str = "linux-x86_64";
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const PLATFORM: &str = "linux-arm64";
 
 #[cfg(target_os = "macos")]
-const LEGACY_HASH: &str = "9e42bfb25414c038bc44bba09189eec30042abe2b53e1fc670549dda40b99cb5";
-#[cfg(target_os = "linux")]
-const LEGACY_HASH: &str = "74783116bbd47eee3a2fac5cd88efde9ea75ec69537011ea5d79393dcc3ec2ac";
+const LEGACY_HASH: Option<&str> =
+    Some("9e42bfb25414c038bc44bba09189eec30042abe2b53e1fc670549dda40b99cb5");
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const LEGACY_HASH: Option<&str> = None;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const LEGACY_HASH: Option<&str> =
+    Some("74783116bbd47eee3a2fac5cd88efde9ea75ec69537011ea5d79393dcc3ec2ac");
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct Installation {
@@ -88,13 +96,14 @@ fn local(root: &Path) -> Local {
     }
     let record = dir.join("installed.json");
     if !record.exists()
-        && fs::read_to_string(dir.join("ready")).as_deref().ok() == Some(LEGACY_HASH)
+        && let Some(hash) = LEGACY_HASH
+        && fs::read_to_string(dir.join("ready")).as_deref().ok() == Some(hash)
     {
         return Local::Present(Installation {
             version: "0.1.0-legacy".parse().unwrap(),
             protocol_version: 1,
             platform: PLATFORM.into(),
-            sha256: LEGACY_HASH.into(),
+            sha256: hash.into(),
         });
     }
     match fs::read(record)
@@ -158,7 +167,7 @@ fn verify_worker(worker: &Path) -> Result<Installation, String> {
         return Err("Unsupported Piper protocol.".into());
     }
     // The original pinned archives predate the version commands.
-    if SHA256 != LEGACY_HASH {
+    if Some(SHA256) != LEGACY_HASH {
         for (flag, expected) in [
             ("--version", VERSION.to_owned()),
             ("--protocol-version", PROTOCOL.to_string()),
@@ -286,9 +295,13 @@ mod tests {
             fs::write(&path, "test").unwrap();
             fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        fs::write(dir.join("ready"), LEGACY_HASH).unwrap();
-        assert!(installed(root.path()));
-        assert_eq!(describe(local(root.path()), "0.1.0").1, "Update");
+        if let Some(hash) = LEGACY_HASH {
+            fs::write(dir.join("ready"), hash).unwrap();
+            assert!(installed(root.path()));
+            assert_eq!(describe(local(root.path()), "0.1.0").1, "Update");
+        } else {
+            assert_eq!(setup(root.path()).1, "Repair");
+        }
         let record = dir.join("installed.json");
         for (version, protocol, playable, status, action) in [
             ("0.9.0", 1, true, "Update available", "Update"),
@@ -316,7 +329,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("native");
         fs::create_dir(&dir).unwrap();
-        fs::write(dir.join("ready"), LEGACY_HASH).unwrap();
+        let record = serde_json::json!({
+            "version": VERSION, "protocol_version": PROTOCOL,
+            "platform": PLATFORM, "sha256": SHA256
+        });
+        fs::write(dir.join("installed.json"), record.to_string()).unwrap();
         for name in REQUIRED_FILES {
             assert!(!installed(root.path()), "missing {name}");
             let path = dir.join(name);
