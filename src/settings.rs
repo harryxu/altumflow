@@ -127,16 +127,16 @@ impl AppSettings {
     }
 
     fn with_config(config: ConfigFile, cx: &mut Context<Self>) -> Self {
-        let mut providers = vec![
+        let providers = vec![
             google::provider_settings(config.clone(), cx),
             bing::provider_settings(config.clone(), cx),
             ecdict::provider_settings(config.clone(), cx),
             freedict::provider_settings(config.clone(), cx),
+            #[cfg(target_os = "macos")]
+            macos_dictionary::provider_settings(config.clone(), cx),
+            #[cfg(target_os = "macos")]
+            macos_translation::provider_settings(config.clone(), cx),
         ];
-        #[cfg(target_os = "macos")]
-        providers.push(macos_dictionary::provider_settings(config.clone(), cx));
-        #[cfg(target_os = "macos")]
-        providers.push(macos_translation::provider_settings(config.clone(), cx));
         Self::with_providers(config, providers, cx)
     }
 
