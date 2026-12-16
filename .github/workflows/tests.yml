@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        # TranslationSession(installedSource:target:) requires the macOS 26 SDK or newer.
+        os: [ubuntu-24.04, macos-26]
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TARGET_DIR: target/tests
