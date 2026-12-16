@@ -1315,3 +1315,32 @@ async fn speech_link_clears_an_unrelated_search_in_the_existing_window(cx: &mut 
     })
     .unwrap();
 }
+
+#[gpui::test]
+async fn piper_panel_lists_downloads_for_each_source_language(cx: &mut TestAppContext) {
+    let (handle, view, _) = open_settings(cx).await;
+    type_search(handle, &view, "Piper", cx);
+    choose_speech_provider(handle, "Piper", cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("piper-install").is_some());
+        for voice in altumflow::speech::piper::VOICES {
+            assert!(
+                window
+                    .try_find(format!("piper-download-{}", voice.id))
+                    .is_some()
+            );
+            assert!(
+                window
+                    .try_find(format!("piper-card-{}", voice.id))
+                    .is_some()
+            );
+        }
+        assert!(window.try_find("piper-progress").is_none());
+    })
+    .unwrap();
+    choose_speech_provider(handle, "None", cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("piper-install").is_none());
+    })
+    .unwrap();
+}

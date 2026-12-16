@@ -249,6 +249,8 @@ dependencies = [
  "rustix",
  "serde-saphyr",
  "serde_json",
+ "sha2",
+ "tempfile",
  "url",
  "wayland-client",
  "wayland-protocols",

@@ -2,6 +2,7 @@
 mod macos;
 #[cfg(debug_assertions)]
 mod mock;
+mod piper;
 
 use std::rc::Rc;
 
@@ -43,6 +44,7 @@ impl SpeechPreferences {
         let providers: Vec<Rc<dyn SpeechProviderSettings>> = vec![
             #[cfg(target_os = "macos")]
             macos::provider(config.clone(), saved),
+            Rc::new(piper::PiperSettings::default()),
             #[cfg(debug_assertions)]
             mock::local_model(config.clone(), saved),
             #[cfg(debug_assertions)]
