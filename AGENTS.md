@@ -8,7 +8,11 @@ Use GPUI Kit for desktop UI. When adding or changing controls, use the matching 
 
 ## Translation providers
 
-Keep each translation provider in `src/translation/providers/<provider>/`. Put UI-independent metadata (`TranslationProvider`) and `TranslationBackend` in `mod.rs`, GPUI settings state and panel (`ProviderSettings`, `ProviderPanel`) in `settings.rs`, and provider-specific tests, assets, and native bridges alongside them. Register built-ins in display order in `src/translation/providers/mod.rs`. Keep the shared translation workflow, popup, UI helpers, and settings window provider-agnostic.
+Keep each translation provider in `src/translation/providers/<provider>/`. Put UI-independent metadata (`TranslationProvider`) and `TranslationBackend` in `mod.rs`, GPUI settings state and panel (`ProviderSettings`, `ProviderPanel`) in `settings.rs`, and provider-specific tests, assets, and native bridges alongside them. Register built-ins in display order in `src/translation/providers/mod.rs`. Keep the shared translation workflow, popup, UI helpers, and settings window provider-agnostic. See [Adding a translation provider](docs/translation.md).
+
+## Speech providers
+
+Keep each speech provider in `src/speech/providers/<provider>/`. Put playback code in `mod.rs`, the `SpeechProviderSettings` implementation and GPUI panel in `settings.rs`, and voices, workers, and native bridges alongside them. Register providers in `src/speech/providers/mod.rs`. Keep the engine in the popup's `SpeechSession`. See [Adding a speech provider](docs/speech.md).
 
 ## Tests
 

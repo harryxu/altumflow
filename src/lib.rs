@@ -1,6 +1,8 @@
+mod config;
 mod language;
 pub mod speech;
 
+pub use config::ConfigFile;
 pub use language::Language;
 
 #[cfg(doctest)]

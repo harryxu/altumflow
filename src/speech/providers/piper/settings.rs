@@ -6,12 +6,12 @@ use std::{
     },
 };
 
-use altumflow::speech::{
+use super::{PiperBackend, VOICES, Voice};
+use crate::speech::{
     SpeechError, SpeechProvider, SpeechProviderId, SpeechSession,
-    piper::{self, PiperBackend, VOICES, Voice},
     settings::{SpeechProviderSettings, SpeechSettingsChanged},
 };
-use gpui::{
+use gpui_kit::{
     AnyView, App, Context, Entity, EventEmitter, Window,
     base::Disableable,
     component::{
@@ -27,7 +27,7 @@ use gpui::{
 };
 
 #[derive(Default)]
-pub(super) struct PiperSettings {
+pub(crate) struct PiperSettings {
     downloads: OnceCell<Entity<Downloads>>,
 }
 
@@ -55,10 +55,10 @@ impl SpeechProviderSettings for PiperSettings {
     }
 
     fn open_session(&self, _: &App) -> Result<SpeechSession, SpeechError> {
-        let root = piper::data_dir().ok_or(SpeechError::Configuration(
+        let root = super::data_dir().ok_or(SpeechError::Configuration(
             "Cannot locate the Piper data folder.",
         ))?;
-        if !piper::installed(&root) {
+        if !super::installed(&root) {
             return Err(SpeechError::Configuration(
                 "Install Piper in Speech settings.",
             ));
@@ -101,7 +101,7 @@ impl Downloads {
         if self.active.is_some() {
             return;
         }
-        let Some(root) = piper::data_dir() else {
+        let Some(root) = super::data_dir() else {
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
@@ -115,7 +115,7 @@ impl Downloads {
         let (tx, rx) = async_channel::bounded(1);
         let work = cx.background_spawn(async move {
             match package {
-                Package::Runtime => piper::install(&root, &cancel),
+                Package::Runtime => super::install(&root, &cancel),
                 Package::Voice(voice) => voice.download(&root, &cancel, |bytes| {
                     let _ = tx.try_send(bytes);
                 }),
@@ -152,7 +152,7 @@ struct Panel(Entity<Downloads>);
 
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(root) = piper::data_dir() else {
+        let Some(root) = super::data_dir() else {
             return Alert::warning("piper-path", "Cannot locate the Piper data folder.")
                 .into_any_element();
         };
@@ -200,7 +200,7 @@ impl Render for Panel {
                 .child(button)
         };
 
-        let installed = piper::installed(&root);
+        let installed = super::installed(&root);
         let instructions = if cfg!(target_os = "linux") {
             "Piper reads text locally. Installation uses uv to set up Python and Piper. Playback requires PortAudio."
         } else {

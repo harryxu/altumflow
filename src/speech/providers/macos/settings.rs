@@ -1,11 +1,12 @@
 use std::{cell::Cell, rc::Rc};
 
-use altumflow::speech::{
+use super::MacosSpeechBackend;
+use crate::ConfigFile;
+use crate::speech::{
     SpeechError, SpeechProvider, SpeechProviderId, SpeechSession,
-    macos::MacosSpeechBackend,
     settings::{SpeechProviderSettings, SpeechSettingsChanged},
 };
-use gpui::{
+use gpui_kit::{
     AnyView, App, Context, Window,
     component::{
         ActiveTheme, Sizable,
@@ -20,14 +21,12 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::ConfigFile;
-
-pub(super) const ID: &str = "macos-speech";
+pub(crate) const ID: &str = "macos-speech";
 const VOICE_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent";
 const RATES: [(f32, &str); 3] = [(0.75, "Slow"), (1.0, "Normal"), (1.25, "Fast")];
 
-pub(super) fn provider(config: ConfigFile, saved: &Value) -> Rc<dyn SpeechProviderSettings> {
+pub(crate) fn provider(config: ConfigFile, saved: &Value) -> Rc<dyn SpeechProviderSettings> {
     let saved_rate = saved["speech"][ID]["rate"].as_f64();
     let rate = RATES
         .iter()

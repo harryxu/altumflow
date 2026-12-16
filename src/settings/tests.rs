@@ -1111,7 +1111,7 @@ async fn piper_panel_lists_downloads_for_each_source_language(cx: &mut TestAppCo
     choose_speech_provider(handle, "Piper", cx);
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find("piper-install").is_some());
-        for voice in altumflow::speech::piper::VOICES {
+        for voice in altumflow::speech::providers::piper::VOICES {
             assert!(
                 window
                     .try_find(format!("piper-download-{}", voice.id))

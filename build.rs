@@ -3,9 +3,11 @@ use std::{env, path::PathBuf, process::Command};
 const TRANSLATION_BRIDGE: &str =
     "src/translation/providers/macos_translation/macos_translation.swift";
 
+const SPEECH_BRIDGE: &str = "src/speech/providers/macos/macos.swift";
+
 fn main() {
     println!("cargo:rerun-if-changed={TRANSLATION_BRIDGE}");
-    println!("cargo:rerun-if-changed=src/speech/macos.swift");
+    println!("cargo:rerun-if-changed={SPEECH_BRIDGE}");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
@@ -59,7 +61,7 @@ fn main() {
         "-o",
         lib_path.to_str().expect("library path is not UTF-8"),
         TRANSLATION_BRIDGE,
-        "src/speech/macos.swift",
+        SPEECH_BRIDGE,
     ]);
     if env::var("PROFILE").as_deref() == Ok("release") {
         cmd.arg("-O");

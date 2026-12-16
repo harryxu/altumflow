@@ -1,8 +1,12 @@
 //! One native synthesizer per popup session, with a separate handle for each utterance.
+mod settings;
+pub(super) use settings::{ID, provider};
 
 use std::{ffi::c_void, ptr::NonNull};
 
-use super::{Language, Playback, SpeechBackend, SpeechCompletion, SpeechError, SpeechRequest};
+use crate::speech::{
+    Language, Playback, SpeechBackend, SpeechCompletion, SpeechError, SpeechRequest,
+};
 
 unsafe extern "C" {
     fn altumflow_speech_create() -> NonNull<c_void>;

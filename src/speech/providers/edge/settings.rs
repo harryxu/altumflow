@@ -1,14 +1,14 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use altumflow::{
-    Language,
+use super::{EdgeBackend, voices};
+use crate::{
+    ConfigFile, Language,
     speech::{
         SpeechError, SpeechProvider, SpeechProviderId, SpeechSession,
-        edge::{self, EdgeBackend, voices},
         settings::{SpeechProviderSettings, SpeechSettingsChanged},
     },
 };
-use gpui::{
+use gpui_kit::{
     AnyView, App, Context, Entity, SharedString, Window,
     component::{
         ActiveTheme, IndexPath, Sizable,
@@ -25,8 +25,6 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::ConfigFile;
-
 const ID: &str = "edge-tts";
 const RATES: [(f32, &str); 3] = [(0.75, "Slow"), (1., "Normal"), (1.25, "Fast")];
 
@@ -42,7 +40,7 @@ struct EdgeSettings {
     prefs: Rc<RefCell<Preferences>>,
 }
 
-pub(super) fn provider(config: ConfigFile, saved: &Value) -> Rc<dyn SpeechProviderSettings> {
+pub(crate) fn provider(config: ConfigFile, saved: &Value) -> Rc<dyn SpeechProviderSettings> {
     let settings = &saved["speech"][ID];
     let rate = RATES
         .iter()
@@ -190,7 +188,7 @@ impl Panel {
         self.loading = true;
         self.refresh_failed = false;
         cx.notify();
-        let worker = cx.background_spawn(edge::fetch_voices());
+        let worker = cx.background_spawn(super::fetch_voices());
         cx.spawn(async move |panel, cx| {
             let mut voices = worker.await.unwrap_or_default();
             voices.retain(|id| Language::ALL.iter().any(|&lang| voices::matches(lang, id)));

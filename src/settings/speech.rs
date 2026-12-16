@@ -1,14 +1,7 @@
-mod edge;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(debug_assertions)]
-mod mock;
-mod piper;
-
 use std::rc::Rc;
 
 use altumflow::speech::{
-    SpeechError, SpeechProvider, SpeechProviderId, SpeechSession,
+    SpeechError, SpeechProvider, SpeechProviderId, SpeechSession, providers,
     settings::{SpeechProviderSettings, SpeechSettings},
 };
 use gpui::{
@@ -42,23 +35,11 @@ pub(super) struct SpeechPreferences {
 
 impl SpeechPreferences {
     pub(super) fn load(config: ConfigFile, saved: &Value) -> Self {
-        let providers: Vec<Rc<dyn SpeechProviderSettings>> = vec![
-            #[cfg(target_os = "macos")]
-            macos::provider(config.clone(), saved),
-            Rc::new(piper::PiperSettings::default()),
-            edge::provider(config.clone(), saved),
-            #[cfg(debug_assertions)]
-            mock::local_model(config.clone(), saved),
-            #[cfg(debug_assertions)]
-            mock::local_api(config.clone(), saved),
-        ];
+        let providers = providers::builtins(&config, saved);
         // An explicit null means the user chose None. Only default a missing key.
         let id = match saved["speech"].get("provider") {
             Some(value) => value.as_str(),
-            #[cfg(target_os = "macos")]
-            None => Some(macos::ID),
-            #[cfg(not(target_os = "macos"))]
-            None => None,
+            None => providers::DEFAULT_PROVIDER,
         };
         let selected = id.and_then(|id| providers.iter().position(|p| p.provider().id.0 == id));
         Self {

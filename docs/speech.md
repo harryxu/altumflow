@@ -1,18 +1,20 @@
 # Adding a speech provider
 
-You'll build **Simulated speech** in three examples. First, make the speaker button run a two-second timer. Then let the user change the duration in Settings. Finally, require a simulated voice model and help the user install it from the translation popup.
+**Simulated speech** runs a silent timer when you click **Read aloud**. Start with two seconds, add a duration switch, then make the provider ask for a simulated voice model. You can try each step offline without an audio device or an API key.
 
-Each example builds on the previous one. You'll use Altumflow's own windows throughout. You can try every step without an audio device, a model file, or an API key.
+## Where the code lives
 
-## Which files do I need?
+Each speech provider has a directory under [`src/speech/providers/`](../src/speech/providers/). For example, [Edge TTS](../src/speech/providers/edge/) keeps playback in `mod.rs`, controls and saved preferences in `settings.rs`, and its client, audio output, and voice catalog in separate files.
 
-| File | What it does | Your task |
-| --- | --- | --- |
-| [`src/speech/settings.rs`](../src/speech/settings.rs) | Defines how Settings lists providers and asks each one for its controls and a session. | Read the `SpeechProviderSettings` trait. |
-| [`src/speech.rs`](../src/speech.rs) | Defines a playback request, its result, and the session that owns the engine. | Read the `SpeechBackend` and `Playback` traits. |
-| `src/settings/speech/simulated_speech.rs` | Holds the provider you'll write, including its settings panel and timer. | Create this file in Example 1. Implement all three traits here. |
-| [`src/settings/speech.rs`](../src/settings/speech.rs) | Implements `SpeechSettings` for `SpeechPreferences`. It lists providers, saves the selection, and looks up the selected provider. | Register your provider here once. |
-| [`src/popup/speech.rs`](../src/popup/speech.rs) | Handles **Read aloud**, **Stop**, and the **Speech settings** button on configuration errors. | Leave this file unchanged. The popup works with any registered provider. |
+| File | Responsibility |
+| --- | --- |
+| [`src/speech.rs`](../src/speech.rs) | Defines requests, playback handles, and the session the popup owns. |
+| [`src/speech/settings.rs`](../src/speech/settings.rs) | Defines how a provider supplies a panel and opens a session. |
+| [`src/speech/providers/mod.rs`](../src/speech/providers/mod.rs) | Registers the built-in providers in menu order and sets the platform default. |
+| [`src/settings/speech.rs`](../src/settings/speech.rs) | Saves the selection, displays the selected panel, and forwards configuration changes to the popup. |
+| [`src/popup/speech.rs`](../src/popup/speech.rs) | Starts and stops playback and opens Speech settings when setup is incomplete. |
+
+Altumflow saves the selected ID in `speech.provider` in `config.yml`. A missing key selects macOS Speech on macOS and leaves speech off on Linux. An explicit `null` or an unknown ID leaves speech off on both platforms. Store each provider's own preferences under `speech.<id>` using [`ConfigFile`](../src/config.rs).
 
 ## Which interfaces do I implement?
 
@@ -30,50 +32,18 @@ Altumflow already implements `SpeechSettings` and `SpeechSession`. Your provider
 
 ### Step 1. Create the provider
 
-Create `src/settings/speech/simulated_speech.rs` and paste in this complete first version. Follow the call from `open_session` to `TimerBackend::speak`. The session keeps the backend for later clicks. Each click that starts playback gets its own `TimerPlayback` handle.
+Create `src/speech/providers/simulated_speech/mod.rs`. Start with an inline `settings` module so you can compile the whole example at once. If you read this on GitHub, skip the line starting with `# ` that imports the library for the documentation test.
 
-```rust
+Each reading gets a separate timer and playback handle. The popup keeps the backend for later readings.
+
+```rust,standalone_crate
+# pub use altumflow::speech; fn main() {}
+pub use settings::SimulatedSpeech;
+
 use std::time::Duration;
 
-use altumflow::speech::{
-    Playback, SpeechBackend, SpeechCompletion, SpeechError, SpeechProvider,
-    SpeechProviderId, SpeechRequest, SpeechSession,
-    settings::{SpeechProviderSettings, SpeechSettingsChanged},
-};
-use gpui_kit::{
-    AnyView, App, BackgroundExecutor, Context, Task, Window, div, prelude::*,
-};
-
-#[derive(Default)]
-pub struct SimulatedSpeech;
-
-impl SpeechProviderSettings for SimulatedSpeech {
-    fn provider(&self) -> SpeechProvider {
-        SpeechProvider {
-            id: SpeechProviderId("simulated-speech"),
-            name: "Simulated speech",
-        }
-    }
-
-    fn open_panel(&self, _: SpeechSettingsChanged, _: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(|_| Panel).into()
-    }
-
-    fn open_session(&self, cx: &App) -> Result<SpeechSession, SpeechError> {
-        Ok(SpeechSession::new(TimerBackend {
-            executor: cx.background_executor().clone(),
-            duration: Duration::from_secs(2),
-        }))
-    }
-}
-
-struct Panel;
-
-impl Render for Panel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child("Playback is silent and lasts two seconds.")
-    }
-}
+use crate::speech::{Playback, SpeechBackend, SpeechCompletion, SpeechRequest};
+use gpui_kit::{BackgroundExecutor, Task};
 
 struct TimerBackend {
     executor: BackgroundExecutor,
@@ -98,25 +68,67 @@ impl Playback for TimerPlayback {
         drop(self.0);
     }
 }
+
+mod settings {
+    use std::time::Duration;
+
+    use super::TimerBackend;
+    use crate::speech::{
+        SpeechError, SpeechProvider, SpeechProviderId, SpeechSession,
+        settings::{SpeechProviderSettings, SpeechSettingsChanged},
+    };
+    use gpui_kit::{AnyView, App, Context, Window, div, prelude::*};
+
+    #[derive(Default)]
+    pub struct SimulatedSpeech;
+
+    impl SpeechProviderSettings for SimulatedSpeech {
+        fn provider(&self) -> SpeechProvider {
+            SpeechProvider {
+                id: SpeechProviderId("simulated-speech"),
+                name: "Simulated speech",
+            }
+        }
+
+        fn open_panel(&self, _: SpeechSettingsChanged, _: &mut Window, cx: &mut App) -> AnyView {
+            cx.new(|_| Panel).into()
+        }
+
+        fn open_session(&self, cx: &App) -> Result<SpeechSession, SpeechError> {
+            Ok(SpeechSession::new(TimerBackend {
+                executor: cx.background_executor().clone(),
+                duration: Duration::from_secs(2),
+            }))
+        }
+    }
+
+    struct Panel;
+
+    impl Render for Panel {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().child("Playback is silent and lasts two seconds.")
+        }
+    }
+}
 ```
+
+Move the contents of `mod settings { ... }` into `simulated_speech/settings.rs`, including its imports. Replace the entire inline module in `mod.rs` with `mod settings;`. Keep the `pub use` line so the registry can construct `SimulatedSpeech`.
 
 ### Step 2. Register the provider in debug builds
 
-Open [`src/settings/speech.rs`](../src/settings/speech.rs). Just below `mod mock;`, add these two lines.
+Add the module declaration alongside the other providers in [`src/speech/providers/mod.rs`](../src/speech/providers/mod.rs).
 
 ```rs
 #[cfg(debug_assertions)]
 mod simulated_speech;
 ```
 
-In the same file, find `SpeechPreferences::load`. Add this entry inside the `providers` vector, just after `mock::local_api(config.clone(), saved),`.
+Append this entry to the vector in `builtins`. Keep the same guard on both the declaration and the entry so release builds omit the example.
 
 ```rs
 #[cfg(debug_assertions)]
 Rc::new(simulated_speech::SimulatedSpeech::default()),
 ```
-
-Keep both attributes. One excludes the module from release builds and the other excludes the reference to it.
 
 ### Step 3. Try playback and cancellation
 
@@ -136,7 +148,7 @@ Opening the popup alone creates no backend. When the timer completes, the popup 
 
 ## Example 2. Let the user choose five seconds
 
-Keep working in `src/settings/speech/simulated_speech.rs`. You'll change the settings and the panel. Leave `TimerBackend`, `TimerPlayback`, and the registration alone.
+Make the remaining changes in `src/speech/providers/simulated_speech/settings.rs`. The timer already accepts a duration.
 
 ### Step 1. Give the provider a setting
 
@@ -258,11 +270,11 @@ div().flex().flex_col().child(installed).child(duration)
 3. Click **Speech settings**. Turn on **Simulate an installed voice model**. Return to the popup and click **Read aloud** again. The timer should run.
 4. Turn the model switch off and try again. The warning should return. If playback still works, check that the model switch calls `(panel.changed)(cx)` after updating the cell.
 
-For settings that survive a restart, see [`src/settings/speech/mock.rs`](../src/settings/speech/mock.rs). Follow `local_model` and `ModelPanel` to see how **Download model** saves a flag in `config.yml`. For a text field with a **Save URL** button, follow `local_api` and `ApiPanel::save`. Both built-in mocks run in debug builds and work offline.
+For settings that survive a restart, see how [Mock local model](../src/speech/providers/mock_model/settings.rs) saves the download flag and [Mock local API](../src/speech/providers/mock_api/settings.rs) validates and saves an endpoint in `ApiPanel::save`. Both debug providers use the same [silent backend](../src/speech/providers/mock.rs).
 
 ## Replacing the timer with a speech engine
 
-For a working example, follow **macOS Speech** from its [settings panel](../src/settings/speech/macos.rs) to the [Rust backend](../src/speech/macos.rs). The [Swift bridge](../src/speech/macos.swift) creates an `AVSpeechSynthesizer` on the first reading and uses its delegate to report when an utterance finishes.
+For a working example, follow **macOS Speech** from its [settings panel](../src/speech/providers/macos/settings.rs) to the [Rust backend](../src/speech/providers/macos/mod.rs). The [Swift bridge](../src/speech/providers/macos/macos.swift) creates an `AVSpeechSynthesizer` on the first reading and uses its delegate to report when an utterance finishes.
 
 Keep the settings and popup behavior you just tested. Replace the timer in `TimerBackend::speak` with work for your engine. Change `_: SpeechRequest` to `request: SpeechRequest` so you can read the fields below.
 
@@ -281,7 +293,7 @@ Make both `Playback::stop` and dropping the handle cancel the request, even duri
 
 ### Check when the model leaves memory
 
-Run `cargo test speech_session` to see the [popup lifecycle tests](../src/popup/tests/speech_session.rs). They use a test backend that records when it opens, plays, stops, and drops. Run `cargo test --doc` to compile the complete provider in Example 1.
+Run `cargo test speech_session` to see the [popup lifecycle tests](../src/popup/tests/speech_session.rs). They use a test backend that records when it opens, plays, stops, and drops. Run `cargo test --doc` to compile the backend and panel in Example 1.
 
 For a real engine, count live models in the worker and try these actions with one popup.
 
@@ -297,6 +309,6 @@ If the count stays above zero, look for a reference in application settings, a g
 
 ### Piper platform support
 
-Altumflow registers Piper on both Linux and macOS. In [`src/speech.rs`](../src/speech.rs), `#[cfg(target_os = "macos")]` applies only to `pub mod macos;`. The [provider list](../src/settings/speech.rs) also includes Piper on both platforms.
+The [registry](../src/speech/providers/mod.rs) includes Piper on Linux and macOS in both debug and release builds. The macOS guard applies to the native speech provider.
 
-The [Piper backend](../src/speech/piper.rs) uses `std::os::unix::net::UnixStream::pair()` to send text to the [Python worker](../src/speech/piper/worker.py) and receive playback updates. To port this backend to Windows, replace that Unix-specific connection with a Windows-compatible channel. Keep cancellation responsive while the worker loads a model or synthesizes audio.
+The [Piper backend](../src/speech/providers/piper/mod.rs) uses `std::os::unix::net::UnixStream::pair()` to send text to the [Python worker](../src/speech/providers/piper/worker.py) and receive playback updates. A Windows port needs a channel that works on Windows and can interrupt the worker while it loads a model or synthesizes audio.

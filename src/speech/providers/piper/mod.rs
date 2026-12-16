@@ -1,5 +1,8 @@
 //! A local Piper process lives only as long as the popup's speech session.
+mod settings;
 mod voices;
+
+pub(super) use settings::PiperSettings;
 pub use voices::{VOICES, Voice};
 
 use std::{
@@ -17,11 +20,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Playback, SpeechBackend, SpeechCompletion, SpeechError, SpeechRequest};
+use crate::speech::{Playback, SpeechBackend, SpeechCompletion, SpeechError, SpeechRequest};
 
 const INSTALL: SpeechError = SpeechError::Configuration("Install Piper in Speech settings.");
 const INTERRUPTED: SpeechError = SpeechError::Runtime("Piper playback was interrupted.");
-const WORKER: &str = include_str!("piper/worker.py");
+const WORKER: &str = include_str!("worker.py");
 
 pub fn data_dir() -> Option<PathBuf> {
     env::var_os("XDG_DATA_HOME")
@@ -95,7 +98,7 @@ pub fn install(root: &Path, cancel: &AtomicBool) -> Result<(), String> {
 fn choose(request: &SpeechRequest) -> Result<Voice, SpeechError> {
     let language = request
         .language
-        .unwrap_or_else(|| super::detect::language(&request.text));
+        .unwrap_or_else(|| crate::speech::detect::language(&request.text));
     VOICES
         .iter()
         .copied()

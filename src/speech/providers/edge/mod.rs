@@ -1,5 +1,7 @@
 //! One background worker per active popup. Only completed requests can reuse a connection.
+mod audio;
 mod client;
+mod settings;
 pub mod voices;
 
 use std::{
@@ -11,12 +13,13 @@ use std::{
 use async_channel::{Receiver, Sender};
 use smol::future::or;
 
-use super::{
-    Language, Playback, SpeechBackend, SpeechCompletion, SpeechError, SpeechRequest,
-    audio::AudioPlayer, detect,
+use crate::speech::{
+    Language, Playback, SpeechBackend, SpeechCompletion, SpeechError, SpeechRequest, detect,
 };
+use audio::AudioPlayer;
 use client::Synthesis;
 pub use client::fetch_voices;
+pub(super) use settings::provider;
 
 const WORKER: SpeechError = SpeechError::Runtime("Could not start Microsoft Edge TTS.");
 const INVALID_VOICE: SpeechError =
@@ -65,7 +68,10 @@ impl EdgeBackend {
             .name("edge-speech".into())
             .spawn(move || smol::block_on(cancellable(&closed, run(rx, voices, rate))))
             .map_err(|_| WORKER)?;
-        Ok(Self { jobs, _shutdown: shutdown })
+        Ok(Self {
+            jobs,
+            _shutdown: shutdown,
+        })
     }
 }
 
@@ -192,58 +198,72 @@ mod tests {
     use super::*;
 
     fn request(text: &str) -> SpeechRequest {
-        SpeechRequest { text:text.into(),language:None,voice:None,rate:None }
+        SpeechRequest {
+            text: text.into(),
+            language: None,
+            voice: None,
+            rate: None,
+        }
     }
 
     #[test]
     fn chooses_language_voice_and_rate_before_connecting() {
-        let saved = HashMap::from([(Language::Chinese,"zh-CN-YunxiNeural".into())]);
+        let saved = HashMap::from([(Language::Chinese, "zh-CN-YunxiNeural".into())]);
         let mut req = request("世界");
-        assert_eq!(select(&req,&saved,0.75),Ok(("zh-CN-YunxiNeural",-25)));
+        assert_eq!(select(&req, &saved, 0.75), Ok(("zh-CN-YunxiNeural", -25)));
         req.language = Some(Language::Japanese);
         req.rate = Some(1.25);
-        assert_eq!(select(&req,&saved,1.),Ok(("ja-JP-NanamiNeural",25)));
+        assert_eq!(select(&req, &saved, 1.), Ok(("ja-JP-NanamiNeural", 25)));
         req.voice = Some("ja-JP-KeitaNeural".into());
-        assert_eq!(select(&req,&saved,1.),Ok(("ja-JP-KeitaNeural",25)));
+        assert_eq!(select(&req, &saved, 1.), Ok(("ja-JP-KeitaNeural", 25)));
         req.voice = Some("en-US-JennyNeural".into());
-        assert_eq!(select(&req,&saved,1.),Err(INVALID_VOICE));
+        assert_eq!(select(&req, &saved, 1.), Err(INVALID_VOICE));
     }
 
     #[test]
     fn splits_utf8_before_escaping_ssml() {
-        assert_eq!(escape("A&B\u{0}<tag>"),"A&amp;B &lt;tag&gt;");
-        let text = format!("{}&<{}","你".repeat(239),"🐱".repeat(260));
+        assert_eq!(escape("A&B\u{0}<tag>"), "A&amp;B &lt;tag&gt;");
+        let text = format!("{}&<{}", "你".repeat(239), "🐱".repeat(260));
         let segments: Vec<_> = parts(&text).collect();
-        assert!(segments.iter().all(|part| part.chars().count()<=240));
-        assert_eq!(segments.len(),3);
-        assert_eq!(segments.into_iter().map(escape).collect::<String>(),escape(&text));
+        assert!(segments.iter().all(|part| part.chars().count() <= 240));
+        assert_eq!(segments.len(), 3);
+        assert_eq!(
+            segments.into_iter().map(escape).collect::<String>(),
+            escape(&text)
+        );
         assert!(parts(" \n").next().is_none());
     }
 
     #[test]
     fn cancelled_requests_do_not_start_or_finish_network_work() {
         smol::block_on(async {
-            let (tx,rx) = async_channel::bounded(1);
+            let (tx, rx) = async_channel::bounded(1);
             let handle = Box::new(EdgePlayback(tx));
             handle.stop();
-            assert_eq!(cancellable(&rx,async {panic!("started a cancelled request")}).await,None::<()>);
-            let (tx,rx) = async_channel::bounded(1);
+            assert_eq!(
+                cancellable(&rx, async { panic!("started a cancelled request") }).await,
+                None::<()>
+            );
+            let (tx, rx) = async_channel::bounded(1);
             let handle = EdgePlayback(tx);
             let reading = async {
                 drop(handle);
                 std::future::pending::<()>().await
             };
-            assert!(cancellable(&rx,reading).await.is_none());
+            assert!(cancellable(&rx, reading).await.is_none());
         });
     }
 
     #[test]
     fn invalid_voice_completes_with_configuration_error_without_network() {
-        let mut backend = EdgeBackend::new(HashMap::new(),1.).unwrap();
+        let mut backend = EdgeBackend::new(HashMap::new(), 1.).unwrap();
         let mut req = request("Hi");
-        req.voice=Some("invalid".into());
-        let (tx,rx) = std::sync::mpsc::channel();
-        let _playing=backend.speak(req,Box::new(move|result| tx.send(result).unwrap()));
-        assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(),Err(INVALID_VOICE));
+        req.voice = Some("invalid".into());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _playing = backend.speak(req, Box::new(move |result| tx.send(result).unwrap()));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Err(INVALID_VOICE)
+        );
     }
 }

@@ -2,13 +2,14 @@
 
 use crate::Language;
 
-mod audio;
 mod detect;
-pub mod edge;
-#[cfg(target_os = "macos")]
-pub mod macos;
-pub mod piper;
+pub mod providers;
 pub mod settings;
+
+// Keep existing backend imports working for library callers.
+#[cfg(target_os = "macos")]
+pub use providers::macos;
+pub use providers::{edge, piper};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SpeechProviderId(pub &'static str);
