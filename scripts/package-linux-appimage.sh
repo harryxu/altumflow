@@ -231,8 +231,10 @@ echo "Assembling AppDir in $APP_DIR..."
 mkdir -p \
   "$APP_DIR/usr/bin" \
   "$APP_DIR/usr/share/applications" \
+  "$APP_DIR/usr/share/licenses/altumflow" \
   "$APP_DIR/usr/share/icons/hicolor/scalable/apps"
 
+cp "$ROOT_DIR"/{LICENSE,NOTICE} "$APP_DIR/usr/share/licenses/altumflow/"
 cp "$BIN_PATH" "$APP_DIR/usr/bin/altumflow"
 chmod 755 "$APP_DIR/usr/bin/altumflow"
 

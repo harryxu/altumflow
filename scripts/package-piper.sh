@@ -130,6 +130,7 @@ else
     cp "$build/libpiper.so" "$work/ort/lib/libonnxruntime.so.1" "$work/ort/lib/libonnxruntime_providers_shared.so" "$runtime/lib/"
 fi
 cp -r "$build/espeak_ng-install/share/espeak-ng-data" "$runtime/"
+cp "$root"/{LICENSE,NOTICE} "$runtime/"
 cp "$work/piper/COPYING" "$runtime/licenses/Piper"
 cp "$work/ort"/{LICENSE,ThirdPartyNotices.txt} "$runtime/licenses/"
 cp "$build/espeak_ng/src/espeak_ng_external"/COPYING* "$runtime/licenses/"

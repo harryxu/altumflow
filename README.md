@@ -108,3 +108,9 @@ Set `ALTUMFLOW_TRACE=1` when starting Altumflow to log the time from handling a 
 The desktop validation criteria are in [ADR 0003](docs/adr/0003-show-the-popup-before-cloud-translation-completes.md).
 
 An initial release-build check in an isolated Sway Wayland session passed the shortcut, selection, move, resize, reopen, and clipboard workflows. Across 20 warm activations, the sampled shortcut-to-visible-frame P95 was 126.5 ms and background RSS was 76.4 MiB. Validation on Omarchy and KDE Plasma is pending.
+
+## License
+
+Altumflow and its Piper worker are licensed under the [GNU General Public License, version 3 or later](LICENSE) (`GPL-3.0-or-later`). See [NOTICE](NOTICE) for copyright and warranty information.
+
+Third-party dependencies, assets, dictionaries and voice models retain their own licenses.

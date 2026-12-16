@@ -86,6 +86,7 @@ done
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+cp "$ROOT_DIR"/{LICENSE,NOTICE} "$RESOURCES_DIR/"
 cp "$BIN_PATH" "$MACOS_DIR/altumflow"
 chmod 755 "$MACOS_DIR/altumflow"
 iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/Altumflow.icns"
