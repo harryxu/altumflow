@@ -1,5 +1,6 @@
 use std::{
     cell::OnceCell,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -78,7 +79,7 @@ impl SpeechProviderSettings for PiperSettings {
 struct Installed(Package);
 impl EventEmitter<Installed> for Downloads {}
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Package {
     Runtime,
     Voice(Voice),
@@ -86,8 +87,24 @@ enum Package {
 
 struct Transfer {
     package: Package,
+    pending_voice: Option<Voice>,
     cancel: Arc<AtomicBool>,
     bytes: u64,
+}
+
+impl Transfer {
+    fn new(request: Package, runtime_missing: bool) -> Self {
+        let (package, pending_voice) = match request {
+            Package::Voice(voice) if runtime_missing => (Package::Runtime, Some(voice)),
+            _ => (request, None),
+        };
+        Self {
+            package,
+            pending_voice,
+            cancel: Arc::new(AtomicBool::new(false)),
+            bytes: 0,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -112,12 +129,15 @@ impl Downloads {
         let Some(root) = super::data_dir() else {
             return;
         };
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.active = Some(Transfer {
-            package,
-            cancel: cancel.clone(),
-            bytes: 0,
-        });
+        let missing = matches!(package, Package::Voice(_)) && runtime::missing(&root);
+        let transfer = Transfer::new(package, missing);
+        self.run(root, transfer, cx);
+    }
+
+    fn run(&mut self, root: PathBuf, transfer: Transfer, cx: &mut Context<Self>) {
+        let package = transfer.package;
+        let cancel = transfer.cancel.clone();
+        self.active = Some(transfer);
         self.error = None;
         cx.notify();
         let (tx, rx) = async_channel::bounded(1);
@@ -125,10 +145,11 @@ impl Downloads {
             let progress = |bytes| {
                 let _ = tx.try_send(bytes);
             };
-            match package {
+            let result = match package {
                 Package::Runtime => runtime::install(&root, &cancel, progress),
                 Package::Voice(voice) => voice.download(&root, &cancel, progress),
-            }
+            };
+            (root, result)
         });
         cx.spawn(async move |downloads, cx| {
             while let Ok(bytes) = rx.recv().await {
@@ -139,21 +160,33 @@ impl Downloads {
                     }
                 });
             }
-            let result = work.await;
+            let (root, result) = work.await;
             let _ = downloads.update(cx, |state, cx| {
-                let cancelled = state
-                    .active
-                    .take()
-                    .is_some_and(|t| t.cancel.load(Ordering::Relaxed));
-                match result {
-                    Ok(()) => cx.emit(Installed(package)),
-                    Err(error) if !cancelled => state.error = Some(error),
-                    _ => {}
+                if result.is_ok() {
+                    cx.emit(Installed(package));
+                }
+                if let Some(next) = state.finish(result) {
+                    state.run(root, next, cx);
+                    return;
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn finish(&mut self, result: Result<(), String>) -> Option<Transfer> {
+        let mut transfer = self.active.take()?;
+        if transfer.cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if let Err(error) = result {
+            self.error = Some(error);
+            return None;
+        }
+        transfer.package = Package::Voice(transfer.pending_voice.take()?);
+        transfer.bytes = 0;
+        Some(transfer)
     }
 }
 
@@ -261,7 +294,9 @@ impl Render for Panel {
 
         let rows = VOICES.into_iter().map(|voice| {
             let ready = voice.installed(&root);
-            let status = if ready {
+            let status = if active.is_some_and(|t| t.pending_voice == Some(voice)) {
+                "Waiting for Piper".to_owned()
+            } else if ready {
                 "Downloaded".to_owned()
             } else {
                 format!("{:.1} MB", voice.download_size() as f64 / 1_000_000.)
@@ -319,5 +354,54 @@ impl Render for Panel {
             })
             .child(voices)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn start(request: Package, runtime_missing: bool) -> Downloads {
+        Downloads {
+            active: Some(Transfer::new(request, runtime_missing)),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn first_download_installs_piper_then_only_the_requested_voice() {
+        let request = Package::Voice(VOICES[2]);
+        let mut downloads = start(request, true);
+        let first = downloads.active.as_mut().unwrap();
+        assert_eq!(first.package, Package::Runtime);
+        first.bytes = 100;
+        let next = downloads.finish(Ok(())).unwrap();
+        assert_eq!(next.package, request);
+        assert_eq!(next.bytes, 0);
+        downloads.active = Some(next);
+        assert!(downloads.finish(Ok(())).is_none());
+    }
+
+    #[test]
+    fn existing_engine_and_manual_install_use_a_single_transfer() {
+        for (request, missing) in [(Package::Voice(VOICES[0]), false), (Package::Runtime, true)] {
+            let mut downloads = start(request, missing);
+            assert_eq!(downloads.active.as_ref().unwrap().package, request);
+            assert!(downloads.finish(Ok(())).is_none());
+        }
+    }
+
+    #[test]
+    fn failed_or_cancelled_install_does_not_start_the_voice() {
+        let request = Package::Voice(VOICES[1]);
+        let mut failed = start(request, true);
+        assert!(failed.finish(Err("Install failed".into())).is_none());
+        assert_eq!(failed.error.as_deref(), Some("Install failed"));
+
+        let mut cancelled = start(request, true);
+        let first = cancelled.active.as_ref().unwrap();
+        first.cancel.store(true, Ordering::Relaxed);
+        assert!(cancelled.finish(Ok(())).is_none());
+        assert!(cancelled.error.is_none());
     }
 }

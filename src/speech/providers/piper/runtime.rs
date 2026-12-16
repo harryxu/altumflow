@@ -32,7 +32,7 @@ const REQUIRED_FILES: &[&str] = &[
 ];
 
 pub(super) const BYTES: Option<u64> = Some(SIZE);
-pub(super) const INSTRUCTIONS: &str = "Piper reads text locally. Install the native engine, then download a voice. Japanese includes an OpenJTalk dictionary.";
+pub(super) const INSTRUCTIONS: &str = "Piper reads text locally. Downloading a voice installs the engine first if needed. Japanese includes an OpenJTalk dictionary.";
 pub(super) const ERROR: &str = "Reinstall the Piper engine in Speech settings.";
 
 const DICTIONARY_URL: &str = "https://files.pythonhosted.org/packages/70/13/efdbebfc28c1b6c0844088779d95216da7684ca9bcda57833a968d1d8e9c/pyopenjtalk_plus-0.4.1.post10-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl";
@@ -119,6 +119,10 @@ fn local(root: &Path) -> Local {
         }
         _ => Local::Damaged,
     }
+}
+
+pub(super) fn missing(root: &Path) -> bool {
+    matches!(local(root), Local::Missing)
 }
 
 pub fn installed(root: &Path) -> bool {
@@ -288,6 +292,7 @@ mod tests {
     fn update_recommendations_are_separate_from_playback_compatibility() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("native");
+        assert!(missing(root.path()));
         assert_eq!(setup(root.path()).1, "Install Piper");
         for name in REQUIRED_FILES {
             let path = dir.join(name);
@@ -314,12 +319,14 @@ mod tests {
                 "platform": PLATFORM, "sha256": "a".repeat(64)
             });
             fs::write(&record, info.to_string()).unwrap();
+            assert!(!missing(root.path()));
             assert_eq!(installed(root.path()), playable);
             let (label, button) = describe(local(root.path()), "0.10.0");
             assert!(label.contains(version) && label.contains(status));
             assert_eq!(button, action);
         }
         fs::write(&record, "invalid").unwrap();
+        assert!(!missing(root.path()));
         assert!(!installed(root.path()));
         assert_eq!(setup(root.path()).1, "Repair");
     }

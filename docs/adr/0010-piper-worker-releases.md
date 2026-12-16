@@ -69,8 +69,13 @@ panel redraws, and reading text aloud never trigger an update check.
 
 The check works offline. Compare the installed worker's semantic version with
 the recommended version compiled into Altumflow. Track the communication
-protocol version separately and include it in the release manifest. Do not
-query GitHub, poll in the background, or automatically download a worker.
+protocol version separately and include it in the release manifest. This check
+never queries GitHub, polls in the background, or downloads a worker.
+
+Choosing **Download** or **Re-download** for a voice also requests installation
+if the worker is missing. Start the voice download only after installation
+succeeds. Cancelling the installation cancels the pending voice download.
+Voice downloads never replace an existing worker.
 
 | Local worker | Piper settings | Playback |
 | --- | --- | --- |

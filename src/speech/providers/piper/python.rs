@@ -6,9 +6,9 @@ use std::{
     sync::atomic::AtomicBool,
 };
 pub(super) const INSTRUCTIONS: &str = if cfg!(target_os = "linux") {
-    "Piper reads text locally. Installation uses uv to set up Python and Piper. Playback requires PortAudio."
+    "Piper reads text locally. Your first voice download uses uv to install Python and Piper if needed. Playback requires PortAudio."
 } else {
-    "Piper reads text locally. Installation uses uv to set up Python and Piper."
+    "Piper reads text locally. Your first voice download uses uv to install Python and Piper if needed."
 };
 pub(super) const ERROR: &str = "Check the Piper installation and PortAudio in Speech settings.";
 pub(super) const BYTES: Option<u64> = None;
@@ -21,6 +21,10 @@ pub(super) fn command(root: &Path) -> Command {
 
 fn python(root: &Path) -> PathBuf {
     root.join("runtime/bin/python3")
+}
+
+pub(super) fn missing(root: &Path) -> bool {
+    !installed(root)
 }
 
 pub fn installed(root: &Path) -> bool {
