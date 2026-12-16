@@ -19,8 +19,7 @@ fn temp_dir(name: &str) -> PathBuf {
 }
 
 fn encode_dictd_b64(mut value: usize) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     if value == 0 {
         return "A".to_owned();
     }

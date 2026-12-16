@@ -12,15 +12,12 @@ use gpui::{
     px,
 };
 
-use crate::translation::{
-    TranslationBackend, TranslationProvider,
-    bing::{BING_PROVIDER, BingBackend},
-};
-
-use super::{
+use super::{BING_PROVIDER, BingBackend};
+use crate::settings::{
     AppSettings, ProviderChanged, ProviderPanel, ProviderSettings, SettingsWindow, matches_query,
     preferences::{ConfigFile, ProviderToggle},
 };
+use crate::translation::{TranslationBackend, TranslationProvider};
 
 const BING_KEYWORDS: &[&str] = &[
     "Bing Translator",
@@ -30,7 +27,7 @@ const BING_KEYWORDS: &[&str] = &[
     "bing",
 ];
 
-pub(super) fn provider_settings(
+pub(crate) fn provider_settings(
     preferences: ConfigFile,
     cx: &mut Context<AppSettings>,
 ) -> Rc<dyn ProviderSettings> {

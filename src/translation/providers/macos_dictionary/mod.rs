@@ -1,12 +1,16 @@
+mod settings;
+
+pub(super) use settings::provider_settings;
+
 use std::{collections::HashMap, ffi::c_void, ptr};
 
-use super::{
+use crate::translation::{
     Language, ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
 };
 
-pub(crate) const MACOS_DICTIONARY_PROVIDER: MacosDictionaryProvider = MacosDictionaryProvider;
-pub(crate) const NO_ENTRY_ERROR: &str = "No entry found in macOS Dictionary.";
-pub(crate) const UNSUPPORTED_PAIR_ERROR: &str =
+const MACOS_DICTIONARY_PROVIDER: MacosDictionaryProvider = MacosDictionaryProvider;
+const NO_ENTRY_ERROR: &str = "No entry found in macOS Dictionary.";
+const UNSUPPORTED_PAIR_ERROR: &str =
     "No matching macOS Dictionary is available for this language pair.";
 
 const TRIM_CHARS: &[char] = &[
@@ -62,7 +66,7 @@ unsafe extern "C" {
     ) -> CFStringRef;
 }
 
-pub(crate) struct MacosDictionaryProvider;
+struct MacosDictionaryProvider;
 
 impl TranslationProvider for MacosDictionaryProvider {
     fn id(&self) -> ProviderId {
@@ -80,19 +84,19 @@ impl TranslationProvider for MacosDictionaryProvider {
 
 type LookupFn = Box<dyn Fn(&str, &[&str]) -> Option<String> + Send + Sync>;
 
-pub(crate) struct MacosDictionaryBackend {
+struct MacosDictionaryBackend {
     lookup: LookupFn,
 }
 
 impl MacosDictionaryBackend {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self {
             lookup: Box::new(lookup_system_dictionary),
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn with_lookup(
+    fn with_lookup(
         lookup: impl Fn(&str, &[&str]) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -130,7 +134,7 @@ impl TranslationBackend for MacosDictionaryBackend {
     }
 }
 
-pub(crate) fn format_definition(raw: &str) -> String {
+fn format_definition(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -229,10 +233,7 @@ fn is_major_section_start(out: &str, rest: &str) -> bool {
 
     // Lettered part-of-speech sections like "A. noun", "B. transitive verb".
     let bytes = rest.as_bytes();
-    if bytes.len() >= 4
-        && (b'A'..=b'F').contains(&bytes[0])
-        && bytes[1] == b'.'
-        && bytes[2] == b' '
+    if bytes.len() >= 4 && (b'A'..=b'F').contains(&bytes[0]) && bytes[1] == b'.' && bytes[2] == b' '
     {
         let after = &rest[3..];
         const POS_PREFIXES: &[&str] = &[
@@ -260,7 +261,7 @@ fn is_major_section_start(out: &str, rest: &str) -> bool {
     false
 }
 
-pub(crate) fn dictionary_ids_for_pair(
+fn dictionary_ids_for_pair(
     source_language: Option<Language>,
     target: Language,
     text: &str,
@@ -371,7 +372,7 @@ fn infer_source_languages(text: &str, target: Language) -> Vec<Language> {
     candidates
 }
 
-pub(crate) fn lookup_system_dictionary(word: &str, ids: &[&str]) -> Option<String> {
+fn lookup_system_dictionary(word: &str, ids: &[&str]) -> Option<String> {
     if word.is_empty() || ids.is_empty() {
         return None;
     }
@@ -448,7 +449,12 @@ unsafe fn cf_string_to_rust(cf_str: CFStringRef) -> Option<String> {
             return None;
         }
         let mut buffer = vec![0u8; max_size as usize];
-        if !CFStringGetCString(cf_str, buffer.as_mut_ptr(), max_size, K_CF_STRING_ENCODING_UTF8) {
+        if !CFStringGetCString(
+            cf_str,
+            buffer.as_mut_ptr(),
+            max_size,
+            K_CF_STRING_ENCODING_UTF8,
+        ) {
             return None;
         }
         let nul = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
@@ -467,7 +473,10 @@ mod tests {
 
     #[test]
     fn provider_metadata_matches_macos_dictionary_contract() {
-        assert_eq!(MACOS_DICTIONARY_PROVIDER.id(), ProviderId("macos_dictionary"));
+        assert_eq!(
+            MACOS_DICTIONARY_PROVIDER.id(),
+            ProviderId("macos_dictionary")
+        );
         assert_eq!(MACOS_DICTIONARY_PROVIDER.name(), "macOS Dictionary");
         assert!(MACOS_DICTIONARY_PROVIDER.default_enabled());
         assert!(MACOS_DICTIONARY_PROVIDER.icon().is_none());
@@ -546,7 +555,8 @@ mod tests {
         let zh_to_ja = dictionary_ids_for_pair(Some(Language::Chinese), Language::Japanese, "中文");
         assert_eq!(zh_to_ja, vec!["com.apple.dictionary.zhs-ja.Crown"]);
 
-        let unsupported = dictionary_ids_for_pair(Some(Language::Chinese), Language::German, "中文");
+        let unsupported =
+            dictionary_ids_for_pair(Some(Language::Chinese), Language::German, "中文");
         assert!(unsupported.is_empty());
     }
 

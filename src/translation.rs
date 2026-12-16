@@ -1,19 +1,10 @@
 //! Generic translation interfaces shared across providers.
 //!
 //! Keep this module provider-agnostic and independent of desktop UI (ADR 0004).
-//! Implement each concrete provider's [`TranslationProvider`] metadata and
-//! [`TranslationBackend`] in its own submodule under `src/translation/`, and
-//! register it in `src/settings.rs`.
+//! Concrete providers and their settings are registered in [`providers`].
 
-pub(crate) mod bing;
-pub(crate) mod ecdict;
-pub(crate) mod freedict;
-pub(crate) mod google;
 mod http;
-#[cfg(target_os = "macos")]
-pub(crate) mod macos_dictionary;
-#[cfg(target_os = "macos")]
-pub(crate) mod macos_translation;
+pub(crate) mod providers;
 pub mod workflow;
 
 pub use altumflow::Language;
@@ -64,7 +55,7 @@ impl ProviderId {
 
 /// Metadata and identity for a translation provider.
 ///
-/// Implemented by each concrete provider in `src/translation/<provider>.rs`.
+/// Implemented by each concrete provider in `src/translation/providers/<provider>/mod.rs`.
 /// `id()` is used as the `translators.<id>` config key and UI element suffix;
 /// override `icon()` to return colored SVG bytes when the provider has a brand icon.
 pub trait TranslationProvider: Send + Sync {

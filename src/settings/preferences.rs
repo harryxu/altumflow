@@ -70,7 +70,7 @@ impl ConfigFile {
     }
 }
 
-pub(super) struct ProviderToggle {
+pub(crate) struct ProviderToggle {
     provider_id: ProviderId,
     enabled: bool,
     preferences: ConfigFile,
@@ -78,7 +78,7 @@ pub(super) struct ProviderToggle {
 }
 
 impl ProviderToggle {
-    pub(super) fn load(provider: &dyn TranslationProvider, preferences: ConfigFile) -> Self {
+    pub(crate) fn load(provider: &dyn TranslationProvider, preferences: ConfigFile) -> Self {
         let enabled = preferences.load()["translators"][provider.id().as_str()]["enabled"]
             .as_bool()
             .unwrap_or(provider.default_enabled());
@@ -90,19 +90,19 @@ impl ProviderToggle {
         }
     }
 
-    pub(super) fn is_enabled(&self) -> bool {
+    pub(crate) fn is_enabled(&self) -> bool {
         self.enabled
     }
 
-    pub(super) fn save_failed(&self) -> bool {
+    pub(crate) fn save_failed(&self) -> bool {
         self.save_failed
     }
 
-    pub(super) fn set_enabled(&mut self, enabled: bool) {
+    pub(crate) fn set_enabled(&mut self, enabled: bool) {
         self.save_fields(enabled, json!({ "enabled": enabled }));
     }
 
-    pub(super) fn save_fields(&mut self, enabled: bool, values: Value) {
+    pub(crate) fn save_fields(&mut self, enabled: bool, values: Value) {
         self.enabled = enabled;
         self.save_failed = self
             .preferences

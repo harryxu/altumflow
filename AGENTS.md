@@ -8,7 +8,7 @@ Use GPUI Kit for desktop UI. When adding or changing controls, use the matching 
 
 ## Translation providers
 
-When adding or changing a translation provider, follow the module seams in `src/translation.rs` and `src/settings.rs`: place UI-independent metadata (`TranslationProvider`) and `TranslationBackend` in `src/translation/<provider>.rs`, place GPUI settings state and panel (`ProviderSettings`, `ProviderPanel`) in `src/settings/<provider>.rs`, and register the provider in `AppSettings::with_config`. Keep `src/translation.rs`, `src/popup.rs`, `src/ui.rs`, and `SettingsWindow` provider-agnostic.
+Keep each translation provider in `src/translation/providers/<provider>/`. Put UI-independent metadata (`TranslationProvider`) and `TranslationBackend` in `mod.rs`, GPUI settings state and panel (`ProviderSettings`, `ProviderPanel`) in `settings.rs`, and provider-specific tests, assets, and native bridges alongside them. Register built-ins in display order in `src/translation/providers/mod.rs`. Keep the shared translation workflow, popup, UI helpers, and settings window provider-agnostic.
 
 ## Tests
 

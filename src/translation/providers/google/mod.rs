@@ -1,11 +1,15 @@
-use super::{
+mod settings;
+
+pub(super) use settings::provider_settings;
+
+use crate::translation::{
     Language, ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
     http::{self, RequestError},
 };
 
-pub(crate) const GOOGLE_PROVIDER: GoogleProvider = GoogleProvider;
+const GOOGLE_PROVIDER: GoogleProvider = GoogleProvider;
 
-pub(crate) struct GoogleProvider;
+struct GoogleProvider;
 
 impl TranslationProvider for GoogleProvider {
     fn id(&self) -> ProviderId {
@@ -17,7 +21,7 @@ impl TranslationProvider for GoogleProvider {
     }
 
     fn icon(&self) -> Option<&'static [u8]> {
-        Some(include_bytes!("../../assets/providers/google.svg"))
+        Some(include_bytes!("icon.svg"))
     }
 
     fn default_enabled(&self) -> bool {
@@ -29,20 +33,20 @@ const CLOUD_ENDPOINT: &str = "https://translation.googleapis.com/language/transl
 const FREE_ENDPOINT: &str = "https://translate.googleapis.com/translate_a/single";
 
 #[derive(PartialEq, Eq)]
-pub(crate) struct GoogleBackend {
+struct GoogleBackend {
     api_key: String,
     endpoint: String,
 }
 
 impl GoogleBackend {
-    pub(crate) fn new(api_key: String) -> Option<Self> {
+    fn new(api_key: String) -> Option<Self> {
         valid_google_key(&api_key).then(|| Self {
             api_key,
             endpoint: CLOUD_ENDPOINT.to_owned(),
         })
     }
 
-    pub(crate) fn api_key(&self) -> &[u8] {
+    fn api_key(&self) -> &[u8] {
         self.api_key.as_bytes()
     }
 
@@ -122,12 +126,12 @@ impl TranslationBackend for GoogleBackend {
     }
 }
 
-pub(crate) struct FreeGoogleBackend {
+struct FreeGoogleBackend {
     endpoint: String,
 }
 
 impl FreeGoogleBackend {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self {
             endpoint: FREE_ENDPOINT.to_owned(),
         }

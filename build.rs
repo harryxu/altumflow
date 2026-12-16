@@ -1,7 +1,10 @@
 use std::{env, path::PathBuf, process::Command};
 
+const TRANSLATION_BRIDGE: &str =
+    "src/translation/providers/macos_translation/macos_translation.swift";
+
 fn main() {
-    println!("cargo:rerun-if-changed=src/translation/macos_translation.swift");
+    println!("cargo:rerun-if-changed={TRANSLATION_BRIDGE}");
     println!("cargo:rerun-if-changed=src/speech/macos.swift");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 
@@ -55,7 +58,7 @@ fn main() {
             .expect("module cache path is not UTF-8"),
         "-o",
         lib_path.to_str().expect("library path is not UTF-8"),
-        "src/translation/macos_translation.swift",
+        TRANSLATION_BRIDGE,
         "src/speech/macos.swift",
     ]);
     if env::var("PROFILE").as_deref() == Ok("release") {

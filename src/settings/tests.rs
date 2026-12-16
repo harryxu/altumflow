@@ -3,13 +3,13 @@ use gpui::{AnyWindowHandle, Entity, Focusable, TestAppContext, test::TestWindowE
 use super::*;
 use crate::translation::ProviderId;
 
-async fn open_settings(
+pub(crate) async fn open_settings(
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<SettingsWindow>, Entity<AppSettings>) {
     open_settings_with(|cx| AppSettings::with_config(ConfigFile::default(), cx), cx).await
 }
 
-async fn open_settings_with(
+pub(crate) async fn open_settings_with(
     build: impl FnOnce(&mut Context<AppSettings>) -> AppSettings,
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<SettingsWindow>, Entity<AppSettings>) {
@@ -25,7 +25,7 @@ async fn open_settings_with(
     (handle, view, settings)
 }
 
-fn type_search(
+pub(crate) fn type_search(
     handle: AnyWindowHandle,
     view: &Entity<SettingsWindow>,
     query: &str,
@@ -49,7 +49,10 @@ fn type_search(
 #[gpui::test]
 async fn search_filters_sidebar_and_auto_selects_matching_provider(cx: &mut TestAppContext) {
     let (handle, view, settings) = open_settings(cx).await;
-    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
+    let font_size_slider = (
+        "slider",
+        cx.update(|cx| settings.read(cx).font_size_slider_id(cx)),
+    );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find(font_size_slider).is_some());
@@ -78,9 +81,12 @@ async fn search_filters_sidebar_and_auto_selects_matching_provider(cx: &mut Test
 }
 
 #[gpui::test]
-async fn search_filters_groups_within_general_and_google_pages(cx: &mut TestAppContext) {
+async fn search_filters_groups_within_general_page(cx: &mut TestAppContext) {
     let (handle, view, settings) = open_settings(cx).await;
-    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
+    let font_size_slider = (
+        "slider",
+        cx.update(|cx| settings.read(cx).font_size_slider_id(cx)),
+    );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
     })
@@ -99,20 +105,15 @@ async fn search_filters_groups_within_general_and_google_pages(cx: &mut TestAppC
         assert!(window.try_find("open-config-directory").is_some());
     })
     .unwrap();
-
-    type_search(handle, &view, "credentials", cx);
-    cx.update_window(handle, |_, window, _| {
-        assert!(window.try_find("save-key").is_some());
-        assert!(window.try_find("enable-translation").is_some());
-        assert!(window.try_find("google-mode").is_none());
-    })
-    .unwrap();
 }
 
 #[gpui::test]
 async fn search_no_results_and_escape_clears_before_closing(cx: &mut TestAppContext) {
     let (handle, view, settings) = open_settings(cx).await;
-    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
+    let font_size_slider = (
+        "slider",
+        cx.update(|cx| settings.read(cx).font_size_slider_id(cx)),
+    );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
     })
@@ -155,61 +156,6 @@ async fn sidebar_provider_switch_remains_interactive(cx: &mut TestAppContext) {
 
     let toggled = cx.update(|cx| settings.read(cx).provider_enabled(bing, cx));
     assert_eq!(toggled, !initial);
-}
-
-#[gpui::test]
-async fn ecdict_panel_shows_language_note_and_database_states(cx: &mut TestAppContext) {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("altumflow-settings-ecdict-{unique}"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let db_path = dir.join("stardict.db");
-
-    let (handle, view, _) = open_settings_with(
-        |cx| {
-            let config = ConfigFile::default();
-            let providers = vec![ecdict::provider_settings_with_db_path(
-                config.clone(),
-                Some(db_path.clone()),
-                cx,
-            )];
-            AppSettings::with_providers(config, providers, cx)
-        },
-        cx,
-    )
-    .await;
-
-    type_search(handle, &view, "ecdict", cx);
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("provider-enabled-ecdict").is_some());
-        assert!(window.try_find("ecdict-download").is_some());
-        assert!(window.try_find("ecdict-delete").is_none());
-    })
-    .unwrap();
-
-    std::fs::write(&db_path, b"fixture-db").unwrap();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("ecdict-download").is_none());
-        assert!(window.try_find("ecdict-redownload").is_some());
-        assert!(window.try_find("ecdict-delete").is_some());
-        window.click("ecdict-delete", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-
-    assert!(!db_path.exists());
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("ecdict-download").is_some());
-        assert!(window.try_find("ecdict-delete").is_none());
-    })
-    .unwrap();
-
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[gpui::test]
@@ -373,90 +319,6 @@ async fn settings_sidebar_reflects_reordered_providers_live(cx: &mut TestAppCont
     .unwrap();
 }
 
-#[gpui::test]
-async fn freedict_panel_checks_selected_pair_and_manages_installed_dictionaries(
-    cx: &mut TestAppContext,
-) {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("altumflow-settings-freedict-{unique}"));
-    std::fs::create_dir_all(&dir).unwrap();
-
-    let catalog = crate::translation::freedict::parse_catalog_json(
-        br#"[
-            {
-                "name": "eng-zho",
-                "headwords": 15000,
-                "releases": [
-                    {"platform": "dictd", "version": "0.2", "size": 1048576, "URL": "https://example.test/eng-zho.tar.xz"}
-                ]
-            },
-            {
-                "name": "eng-deu",
-                "headwords": 140000,
-                "releases": [
-                    {"platform": "dictd", "version": "1.9", "size": 5242880, "URL": "https://example.test/eng-deu.tar.xz"}
-                ]
-            }
-        ]"#,
-    )
-    .unwrap();
-
-    let (handle, view, _) = open_settings_with(
-        |cx| {
-            let config = ConfigFile::default();
-            let providers = vec![freedict::provider_settings_with_data_dir(
-                config.clone(),
-                Some(dir.clone()),
-                Some(catalog),
-                cx,
-            )];
-            AppSettings::with_providers(config, providers, cx)
-        },
-        cx,
-    )
-    .await;
-
-    type_search(handle, &view, "freedict", cx);
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("provider-enabled-freedict").is_some());
-        // Default selection (English -> Chinese) is in catalog but not downloaded yet.
-        assert!(window.try_find("freedict-download").is_some());
-        assert!(window.try_find("freedict-delete-selected").is_none());
-        assert!(window.try_find("freedict-installed-eng-zho").is_none());
-    })
-    .unwrap();
-
-    // Simulate downloaded English -> Chinese database.
-    let db_path = dir.join("eng-zho.db");
-    std::fs::write(&db_path, b"fixture-db").unwrap();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("freedict-download").is_none());
-        assert!(window.try_find("freedict-redownload").is_some());
-        assert!(window.try_find("freedict-delete-selected").is_some());
-        assert!(window.try_find("freedict-redownload-eng-zho").is_some());
-        assert!(window.try_find("freedict-delete-eng-zho").is_some());
-        window.click("freedict-delete-eng-zho", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-
-    assert!(!db_path.exists());
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("freedict-download").is_some());
-        assert!(window.try_find("freedict-delete-selected").is_none());
-        assert!(window.try_find("freedict-delete-eng-zho").is_none());
-    })
-    .unwrap();
-
-    let _ = std::fs::remove_dir_all(dir);
-}
-
 #[cfg(target_os = "macos")]
 #[gpui::test]
 async fn macos_cmd_w_closes_settings_window(cx: &mut TestAppContext) {
@@ -539,11 +401,15 @@ async fn shortcut_recorder_updates_persists_clears_and_rolls_back_on_error(
     .await;
 
     assert_eq!(
-        cx.update(|cx| settings.read(cx).shortcut(GlobalShortcutAction::TranslateSelection, cx)),
+        cx.update(|cx| settings
+            .read(cx)
+            .shortcut(GlobalShortcutAction::TranslateSelection, cx)),
         Some(GlobalShortcut::default_macos())
     );
     assert_eq!(
-        cx.update(|cx| settings.read(cx).shortcut(GlobalShortcutAction::Translate, cx)),
+        cx.update(|cx| settings
+            .read(cx)
+            .shortcut(GlobalShortcutAction::Translate, cx)),
         None
     );
 
@@ -554,7 +420,11 @@ async fn shortcut_recorder_updates_persists_clears_and_rolls_back_on_error(
     .unwrap();
     type_search(handle, &view, "shortcut", cx);
     cx.update_window(handle, |_, window, _| {
-        assert!(window.try_find("shortcut-recorder-translate-selection").is_some());
+        assert!(
+            window
+                .try_find("shortcut-recorder-translate-selection")
+                .is_some()
+        );
         assert!(window.try_find("shortcut-recorder-translate").is_some());
     })
     .unwrap();
@@ -594,7 +464,9 @@ async fn shortcut_recorder_updates_persists_clears_and_rolls_back_on_error(
         Some((GlobalShortcutAction::TranslateSelection, Some(expected)))
     );
     assert_eq!(
-        cx.update(|cx| settings.read(cx).shortcut(GlobalShortcutAction::TranslateSelection, cx)),
+        cx.update(|cx| settings
+            .read(cx)
+            .shortcut(GlobalShortcutAction::TranslateSelection, cx)),
         Some(expected)
     );
     assert_eq!(
@@ -611,7 +483,9 @@ async fn shortcut_recorder_updates_persists_clears_and_rolls_back_on_error(
     .unwrap();
     cx.run_until_parked();
     assert_eq!(
-        cx.update(|cx| settings.read(cx).shortcut(GlobalShortcutAction::Translate, cx)),
+        cx.update(|cx| settings
+            .read(cx)
+            .shortcut(GlobalShortcutAction::Translate, cx)),
         None
     );
     assert!(
@@ -634,7 +508,9 @@ async fn shortcut_recorder_updates_persists_clears_and_rolls_back_on_error(
         Some((GlobalShortcutAction::Translate, Some(open_only)))
     );
     assert_eq!(
-        cx.update(|cx| settings.read(cx).shortcut(GlobalShortcutAction::Translate, cx)),
+        cx.update(|cx| settings
+            .read(cx)
+            .shortcut(GlobalShortcutAction::Translate, cx)),
         Some(open_only)
     );
     assert_eq!(
@@ -661,7 +537,9 @@ async fn shortcut_recorder_updates_persists_clears_and_rolls_back_on_error(
         Some("Shortcut already in use")
     );
     assert_eq!(
-        cx.update(|cx| settings.read(cx).shortcut(GlobalShortcutAction::TranslateSelection, cx)),
+        cx.update(|cx| settings
+            .read(cx)
+            .shortcut(GlobalShortcutAction::TranslateSelection, cx)),
         Some(expected)
     );
 
@@ -676,11 +554,15 @@ async fn shortcut_recorder_updates_persists_clears_and_rolls_back_on_error(
         Some((GlobalShortcutAction::TranslateSelection, None))
     );
     assert_eq!(
-        cx.update(|cx| settings.read(cx).shortcut(GlobalShortcutAction::TranslateSelection, cx)),
+        cx.update(|cx| settings
+            .read(cx)
+            .shortcut(GlobalShortcutAction::TranslateSelection, cx)),
         None
     );
     assert_eq!(
-        cx.update(|cx| settings.read(cx).shortcut(GlobalShortcutAction::Translate, cx)),
+        cx.update(|cx| settings
+            .read(cx)
+            .shortcut(GlobalShortcutAction::Translate, cx)),
         Some(open_only)
     );
 
@@ -696,117 +578,6 @@ async fn shortcut_recorder_updates_persists_clears_and_rolls_back_on_error(
     });
     assert_eq!(reloaded_sel, None);
     assert_eq!(reloaded_open, Some(open_only));
-
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[cfg(target_os = "macos")]
-#[gpui::test]
-async fn macos_dictionary_panel_toggles_backend_and_matches_search(cx: &mut TestAppContext) {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("altumflow-settings-macos-dict-{unique}"));
-    let config = ConfigFile::with_directory(dir.clone());
-    let id = ProviderId("macos_dictionary");
-
-    let (handle, view, settings) = open_settings_with(
-        {
-            let config = config.clone();
-            move |cx| {
-                let providers = vec![macos_dictionary::provider_settings(config.clone(), cx)];
-                AppSettings::with_providers(config, providers, cx)
-            }
-        },
-        cx,
-    )
-    .await;
-
-    assert!(cx.update(|cx| settings.read(cx).provider_enabled(id, cx)));
-    assert!(cx.update(|cx| settings.read(cx).backend(id, cx).is_some()));
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-    })
-    .unwrap();
-    type_search(handle, &view, "dictionary", cx);
-    cx.update_window(handle, |_, window, cx| {
-        assert!(window.try_find("provider-enabled-macos_dictionary").is_some());
-        assert!(window.try_find("macos-dictionary-open-app").is_some());
-        window.click("provider-enabled-macos_dictionary", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-
-    assert!(!cx.update(|cx| settings.read(cx).provider_enabled(id, cx)));
-    assert!(cx.update(|cx| settings.read(cx).backend(id, cx).is_none()));
-    assert_eq!(
-        config.load()["translators"]["macos_dictionary"]["enabled"].as_bool(),
-        Some(false)
-    );
-
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[cfg(target_os = "macos")]
-#[gpui::test]
-async fn macos_translation_panel_toggles_backend_matches_search_and_checks_packs(
-    cx: &mut TestAppContext,
-) {
-    use crate::translation::{Language, macos_translation::LanguagePackStatus};
-
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("altumflow-settings-macos-trans-{unique}"));
-    let config = ConfigFile::with_directory(dir.clone());
-    let id = ProviderId("macos_translation");
-
-    let (handle, view, settings) = open_settings_with(
-        {
-            let config = config.clone();
-            move |cx| {
-                let providers = vec![macos_translation::provider_settings_with_checker(
-                    config.clone(),
-                    |src, dst| match (src, dst) {
-                        (Language::English, Language::Chinese) => LanguagePackStatus::Installed,
-                        _ => LanguagePackStatus::Supported,
-                    },
-                    cx,
-                )];
-                AppSettings::with_providers(config, providers, cx)
-            }
-        },
-        cx,
-    )
-    .await;
-
-    assert!(cx.update(|cx| settings.read(cx).provider_enabled(id, cx)));
-    assert!(cx.update(|cx| settings.read(cx).backend(id, cx).is_some()));
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-    })
-    .unwrap();
-    type_search(handle, &view, "translation framework", cx);
-    cx.update_window(handle, |_, window, cx| {
-        assert!(window.try_find("provider-enabled-macos_translation").is_some());
-        assert!(window.try_find("macos-translation-open-settings").is_some());
-        assert!(window.try_find("macos-translation-refresh").is_some());
-        window.click("macos-translation-refresh", cx);
-        window.click("provider-enabled-macos_translation", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-
-    assert!(!cx.update(|cx| settings.read(cx).provider_enabled(id, cx)));
-    assert!(cx.update(|cx| settings.read(cx).backend(id, cx).is_none()));
-    assert_eq!(
-        config.load()["translators"]["macos_translation"]["enabled"].as_bool(),
-        Some(false)
-    );
 
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -875,7 +646,10 @@ async fn ui_theme_defaults_to_system_switches_live_and_persists(cx: &mut TestApp
     );
 
     // Search filters directly to the Theme control inside Appearance.
-    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
+    let font_size_slider = (
+        "slider",
+        cx.update(|cx| settings.read(cx).font_size_slider_id(cx)),
+    );
     type_search(handle, &view, "dark", cx);
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find("ui-theme-dark").is_some());
@@ -962,7 +736,10 @@ async fn launch_at_login_checkbox_toggles_autostart_handles_errors_and_matches_s
     .unwrap();
 
     // Search filters directly to the Startup group and brings it into view.
-    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
+    let font_size_slider = (
+        "slider",
+        cx.update(|cx| settings.read(cx).font_size_slider_id(cx)),
+    );
     type_search(handle, &view, "login", cx);
     cx.update_window(handle, |_, window, cx| {
         assert!(window.try_find("launch-at-login").is_some());
@@ -1091,7 +868,10 @@ async fn font_size_slider_adjusts_between_16_and_32_and_persists(cx: &mut TestAp
     assert_eq!(cx.update(|cx| settings.read(cx).font_size(cx)), px(20.));
 
     // Filter to Font size so the slider is in view, then click the center of the slider (~24 px).
-    let font_size_slider = ("slider", cx.update(|cx| settings.read(cx).font_size_slider_id(cx)));
+    let font_size_slider = (
+        "slider",
+        cx.update(|cx| settings.read(cx).font_size_slider_id(cx)),
+    );
     type_search(handle, &view, "font", cx);
     cx.update_window(handle, |_, window, cx| {
         assert!(window.try_find(font_size_slider).is_some());
@@ -1126,7 +906,8 @@ async fn font_size_slider_adjusts_between_16_and_32_and_persists(cx: &mut TestAp
     config
         .save_section(&["appearance"], serde_json::json!({ "font_size": 40 }))
         .unwrap();
-    let reloaded_invalid = cx.update(|cx| cx.new(|cx| AppSettings::with_config(config.clone(), cx)));
+    let reloaded_invalid =
+        cx.update(|cx| cx.new(|cx| AppSettings::with_config(config.clone(), cx)));
     assert_eq!(
         cx.update(|cx| reloaded_invalid.read(cx).font_size(cx)),
         px(20.)
@@ -1135,10 +916,14 @@ async fn font_size_slider_adjusts_between_16_and_32_and_persists(cx: &mut TestAp
     let _ = std::fs::remove_dir_all(dir);
 }
 
-pub(crate) fn choose_speech_provider(handle: AnyWindowHandle, label: &str, cx: &mut TestAppContext) {
+pub(crate) fn choose_speech_provider(
+    handle: AnyWindowHandle,
+    label: &str,
+    cx: &mut TestAppContext,
+) {
     use altumflow::speech::settings::SpeechSettings;
-    let providers = SpeechPreferences::load(ConfigFile::default(), &serde_json::Value::Null)
-        .providers();
+    let providers =
+        SpeechPreferences::load(ConfigFile::default(), &serde_json::Value::Null).providers();
     let index = |name: &str| {
         std::iter::once("None")
             .chain(providers.iter().map(|p| p.name))
@@ -1179,7 +964,10 @@ async fn macos_speech_saves_the_rate_and_invalidates_the_session(cx: &mut TestAp
     type_search(handle, &view, "macOS Speech", cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("speech-providers").value(), Some("macOS Speech"));
+        assert_eq!(
+            window.find("speech-providers").value(),
+            Some("macOS Speech")
+        );
         assert_eq!(window.find("macos-speech-rate-0.75").label(), Some("Slow"));
         assert_eq!(window.find("macos-speech-rate-1").label(), Some("Normal"));
         assert_eq!(window.find("macos-speech-rate-1.25").label(), Some("Fast"));
@@ -1368,7 +1156,10 @@ async fn edge_speech_restores_rates_and_each_language_voice(cx: &mut TestAppCont
             assert!(window.try_find(id).is_some());
         }
         assert_eq!(window.find("edge-rate-1").checked(), Some(true));
-        assert_eq!(window.find("edge-voice-English").value(), Some("Jenny (en-US)"));
+        assert_eq!(
+            window.find("edge-voice-English").value(),
+            Some("Jenny (en-US)")
+        );
         window.click("edge-rate-1.25", cx);
         window.click("edge-voice-English", cx);
         window.press("down", cx);
@@ -1380,14 +1171,23 @@ async fn edge_speech_restores_rates_and_each_language_voice(cx: &mut TestAppCont
     let saved = config.load();
     assert_eq!(saved["speech"]["provider"], "edge-tts");
     assert_eq!(saved["speech"]["edge-tts"]["rate"], 1.25);
-    assert_eq!(saved["speech"]["edge-tts"]["voices"]["English"], "en-US-GuyNeural");
+    assert_eq!(
+        saved["speech"]["edge-tts"]["voices"]["English"],
+        "en-US-GuyNeural"
+    );
     let (restored, view, _) =
         open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
     type_search(restored, &view, "Speech", cx);
     cx.update_window(restored, |_, window, _| {
         assert_eq!(window.find("edge-rate-1.25").checked(), Some(true));
-        assert_eq!(window.find("edge-voice-English").value(), Some("Guy (en-US)"));
-        assert_eq!(window.find("edge-voice-Chinese").value(), Some("Xiaoxiao (zh-CN)"));
+        assert_eq!(
+            window.find("edge-voice-English").value(),
+            Some("Guy (en-US)")
+        );
+        assert_eq!(
+            window.find("edge-voice-Chinese").value(),
+            Some("Xiaoxiao (zh-CN)")
+        );
     })
     .unwrap();
 }

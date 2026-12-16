@@ -1,12 +1,4 @@
-mod bing;
-mod ecdict;
-mod freedict;
 mod general;
-mod google;
-#[cfg(target_os = "macos")]
-mod macos_dictionary;
-#[cfg(target_os = "macos")]
-mod macos_translation;
 pub(crate) mod preferences;
 mod speech;
 
@@ -82,8 +74,8 @@ impl EventEmitter<ProviderChanged> for AppSettings {}
 
 /// Settings and lifecycle seam for a single translation provider.
 ///
-/// Implement this in `src/settings/<provider>.rs` and register the adapter in
-/// `AppSettings::with_config`:
+/// Implement this in `src/translation/providers/<provider>/settings.rs` and register the adapter in
+/// `translation::providers::builtins`.
 /// - Reuse [`preferences::ProviderToggle`] for `translators.<id>.enabled` persistence.
 /// - Return `None` from [`backend`](Self::backend) when disabled, and
 ///   `Some(Arc::new(UnconfiguredBackend(...)))` when enabled but missing prerequisites
@@ -131,16 +123,7 @@ impl AppSettings {
     }
 
     fn with_config(config: ConfigFile, cx: &mut Context<Self>) -> Self {
-        let providers = vec![
-            google::provider_settings(config.clone(), cx),
-            bing::provider_settings(config.clone(), cx),
-            ecdict::provider_settings(config.clone(), cx),
-            freedict::provider_settings(config.clone(), cx),
-            #[cfg(target_os = "macos")]
-            macos_dictionary::provider_settings(config.clone(), cx),
-            #[cfg(target_os = "macos")]
-            macos_translation::provider_settings(config.clone(), cx),
-        ];
+        let providers = crate::translation::providers::builtins(&config, cx);
         Self::with_providers(config, providers, cx)
     }
 
@@ -845,6 +828,6 @@ fn heading(label: &'static str) -> impl IntoElement {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 pub(crate) use tests::choose_speech_provider;

@@ -1,3 +1,7 @@
+mod settings;
+
+pub(super) use settings::provider_settings;
+
 use std::{
     collections::{HashMap, HashSet},
     env,
@@ -13,22 +17,21 @@ use std::{
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::Value;
 
-use super::{
+use crate::translation::{
     Language, ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
 };
 
-pub(crate) const FREEDICT_PROVIDER: FreeDictProvider = FreeDictProvider;
-pub(crate) const CATALOG_URL: &str = "https://freedict.org/freedict-database.json";
-pub(crate) const MISSING_DATABASE_ERROR: &str =
-    "Download the required FreeDict dictionary in Settings.";
-pub(crate) const NO_DATABASES_ERROR: &str = "Download a FreeDict dictionary in Settings.";
+const FREEDICT_PROVIDER: FreeDictProvider = FreeDictProvider;
+const CATALOG_URL: &str = "https://freedict.org/freedict-database.json";
+const MISSING_DATABASE_ERROR: &str = "Download the required FreeDict dictionary in Settings.";
+const NO_DATABASES_ERROR: &str = "Download a FreeDict dictionary in Settings.";
 
 const TRIM_CHARS: &[char] = &[
     ' ', '\t', '\n', '\r', '.', ',', '!', '?', ';', ':', '\'', '"', '(', ')', '[', ']', '{', '}',
     '“', '”', '‘', '’', '。', '，', '！', '？', '；', '：', '（', '）', '「', '」', '『', '』',
 ];
 
-pub(crate) struct FreeDictProvider;
+struct FreeDictProvider;
 
 impl TranslationProvider for FreeDictProvider {
     fn id(&self) -> ProviderId {
@@ -41,17 +44,17 @@ impl TranslationProvider for FreeDictProvider {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct LanguagePair {
-    pub(crate) source: Language,
-    pub(crate) target: Language,
+struct LanguagePair {
+    source: Language,
+    target: Language,
 }
 
 impl LanguagePair {
-    pub(crate) fn new(source: Language, target: Language) -> Self {
+    fn new(source: Language, target: Language) -> Self {
         Self { source, target }
     }
 
-    pub(crate) fn file_stem(self) -> String {
+    fn file_stem(self) -> String {
         format!(
             "{}-{}",
             language_code(self.source),
@@ -59,16 +62,16 @@ impl LanguagePair {
         )
     }
 
-    pub(crate) fn db_path(self, data_dir: &Path) -> PathBuf {
+    fn db_path(self, data_dir: &Path) -> PathBuf {
         data_dir.join(format!("{}.db", self.file_stem()))
     }
 
-    pub(crate) fn display_name(self) -> String {
+    fn display_name(self) -> String {
         format!("{} → {}", self.source.name(), self.target.name())
     }
 }
 
-pub(crate) fn language_code(language: Language) -> &'static str {
+fn language_code(language: Language) -> &'static str {
     match language {
         Language::English => "eng",
         Language::Chinese => "zho",
@@ -91,7 +94,7 @@ fn language_from_code(code: &str) -> Option<Language> {
     }
 }
 
-pub(crate) fn default_data_dir() -> Option<PathBuf> {
+fn default_data_dir() -> Option<PathBuf> {
     env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -99,41 +102,41 @@ pub(crate) fn default_data_dir() -> Option<PathBuf> {
         .map(|path| path.join("altumflow/freedict"))
 }
 
-pub(crate) fn catalog_cache_path(data_dir: &Path) -> PathBuf {
+fn catalog_cache_path(data_dir: &Path) -> PathBuf {
     data_dir.join("catalog.json")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CatalogEntry {
-    pub(crate) pair: LanguagePair,
-    pub(crate) freedict_name: String,
-    pub(crate) version: String,
-    pub(crate) download_url: String,
-    pub(crate) size_bytes: Option<u64>,
-    pub(crate) headwords: Option<u64>,
+struct CatalogEntry {
+    pair: LanguagePair,
+    freedict_name: String,
+    version: String,
+    download_url: String,
+    size_bytes: Option<u64>,
+    headwords: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Catalog {
+struct Catalog {
     entries: HashMap<LanguagePair, CatalogEntry>,
 }
 
 impl Catalog {
-    pub(crate) fn get(&self, pair: LanguagePair) -> Option<&CatalogEntry> {
+    fn get(&self, pair: LanguagePair) -> Option<&CatalogEntry> {
         self.entries.get(&pair)
     }
 
     #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    pub(crate) fn has_target(&self, target: Language) -> bool {
+    fn has_target(&self, target: Language) -> bool {
         self.entries.keys().any(|pair| pair.target == target)
     }
 }
 
-pub(crate) fn parse_catalog_json(bytes: &[u8]) -> Result<Catalog, String> {
+fn parse_catalog_json(bytes: &[u8]) -> Result<Catalog, String> {
     let root: Value = serde_json::from_slice(bytes)
         .map_err(|error| format!("Could not parse FreeDict catalog JSON: {error}"))?;
     let items = root
@@ -217,12 +220,12 @@ fn parse_u64_value(value: &Value) -> Option<u64> {
         .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
 }
 
-pub(crate) fn load_cached_catalog(data_dir: &Path) -> Option<Catalog> {
+fn load_cached_catalog(data_dir: &Path) -> Option<Catalog> {
     let bytes = fs::read(catalog_cache_path(data_dir)).ok()?;
     parse_catalog_json(&bytes).ok()
 }
 
-pub(crate) fn fetch_catalog(data_dir: &Path) -> Result<Catalog, String> {
+fn fetch_catalog(data_dir: &Path) -> Result<Catalog, String> {
     let output = Command::new("curl")
         .args([
             "-L",
@@ -266,18 +269,15 @@ pub(crate) fn fetch_catalog(data_dir: &Path) -> Result<Catalog, String> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct InstalledDictionary {
-    pub(crate) pair: LanguagePair,
-    pub(crate) db_path: PathBuf,
-    pub(crate) size_bytes: u64,
-    pub(crate) version: Option<String>,
-    pub(crate) headwords: Option<u64>,
+struct InstalledDictionary {
+    pair: LanguagePair,
+    db_path: PathBuf,
+    size_bytes: u64,
+    version: Option<String>,
+    headwords: Option<u64>,
 }
 
-pub(crate) fn installed_dictionary(
-    data_dir: &Path,
-    pair: LanguagePair,
-) -> Option<InstalledDictionary> {
+fn installed_dictionary(data_dir: &Path, pair: LanguagePair) -> Option<InstalledDictionary> {
     let db_path = pair.db_path(data_dir);
     let meta = fs::metadata(&db_path).ok()?;
     if !meta.is_file() {
@@ -293,7 +293,7 @@ pub(crate) fn installed_dictionary(
     })
 }
 
-pub(crate) fn list_installed_dictionaries(data_dir: &Path) -> Vec<InstalledDictionary> {
+fn list_installed_dictionaries(data_dir: &Path) -> Vec<InstalledDictionary> {
     let mut installed = Vec::new();
     for source in Language::ALL {
         for target in Language::ALL {
@@ -308,7 +308,7 @@ pub(crate) fn list_installed_dictionaries(data_dir: &Path) -> Vec<InstalledDicti
     installed
 }
 
-pub(crate) fn delete_dictionary(data_dir: &Path, pair: LanguagePair) -> io::Result<()> {
+fn delete_dictionary(data_dir: &Path, pair: LanguagePair) -> io::Result<()> {
     match fs::remove_file(pair.db_path(data_dir)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
@@ -321,11 +321,9 @@ fn read_db_metadata(db_path: &Path) -> (Option<String>, Option<u64>) {
         return (None, None);
     };
     let version = conn
-        .query_row(
-            "SELECT value FROM meta WHERE key = 'version'",
-            [],
-            |row| row.get::<_, String>(0),
-        )
+        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |row| {
+            row.get::<_, String>(0)
+        })
         .ok()
         .filter(|value| !value.trim().is_empty());
     let headwords = conn
@@ -340,7 +338,7 @@ fn read_db_metadata(db_path: &Path) -> (Option<String>, Option<u64>) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DownloadStage {
+enum DownloadStage {
     Downloading {
         bytes: u64,
         total_bytes: Option<u64>,
@@ -349,7 +347,7 @@ pub(crate) enum DownloadStage {
     Importing,
 }
 
-pub(crate) fn download_dictionary(
+fn download_dictionary(
     data_dir: &Path,
     entry: &CatalogEntry,
     cancel: &AtomicBool,
@@ -423,12 +421,13 @@ pub(crate) fn download_dictionary(
 
     on_progress(DownloadStage::Extracting);
     let target_db = entry.pair.db_path(data_dir);
-    let import_result = import_dictd_archive(&archive_path, &target_db, entry, cancel, &mut on_progress);
+    let import_result =
+        import_dictd_archive(&archive_path, &target_db, entry, cancel, &mut on_progress);
     let _ = fs::remove_file(&archive_path);
     import_result
 }
 
-pub(crate) fn import_dictd_archive(
+fn import_dictd_archive(
     archive_path: &Path,
     target_db_path: &Path,
     entry: &CatalogEntry,
@@ -522,11 +521,12 @@ fn find_dictd_files(dir: &Path) -> Result<(PathBuf, PathBuf), String> {
         }
     }
 
-    let index_path = index_file
-        .ok_or_else(|| "The downloaded FreeDict archive does not contain a .index file.".to_owned())?;
-    let dict_path = dict_dz_file
-        .or(dict_plain_file)
-        .ok_or_else(|| "The downloaded FreeDict archive does not contain a .dict file.".to_owned())?;
+    let index_path = index_file.ok_or_else(|| {
+        "The downloaded FreeDict archive does not contain a .index file.".to_owned()
+    })?;
+    let dict_path = dict_dz_file.or(dict_plain_file).ok_or_else(|| {
+        "The downloaded FreeDict archive does not contain a .dict file.".to_owned()
+    })?;
     Ok((index_path, dict_path))
 }
 
@@ -560,7 +560,7 @@ fn read_dict_bytes(dict_path: &Path) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
-pub(crate) fn import_dictd_data(
+fn import_dictd_data(
     index_text: &str,
     dict_bytes: &[u8],
     target_db_path: &Path,
@@ -623,10 +623,9 @@ pub(crate) fn import_dictd_data(
                 if headword.is_empty() || headword.starts_with("00-database-") {
                     continue;
                 }
-                let (Some(offset), Some(length)) = (
-                    decode_dictd_b64(offset_b64),
-                    decode_dictd_b64(length_b64),
-                ) else {
+                let (Some(offset), Some(length)) =
+                    (decode_dictd_b64(offset_b64), decode_dictd_b64(length_b64))
+                else {
                     continue;
                 };
                 let Some(end) = offset.checked_add(length) else {
@@ -690,7 +689,7 @@ pub(crate) fn import_dictd_data(
     result
 }
 
-pub(crate) fn decode_dictd_b64(input: &str) -> Option<usize> {
+fn decode_dictd_b64(input: &str) -> Option<usize> {
     if input.is_empty() {
         return None;
     }
@@ -709,12 +708,12 @@ pub(crate) fn decode_dictd_b64(input: &str) -> Option<usize> {
     Some(value)
 }
 
-pub(crate) struct FreeDictBackend {
+struct FreeDictBackend {
     data_dir: PathBuf,
 }
 
 impl FreeDictBackend {
-    pub(crate) fn new(data_dir: PathBuf) -> Self {
+    fn new(data_dir: PathBuf) -> Self {
         Self { data_dir }
     }
 }
@@ -819,8 +818,35 @@ fn candidate_source_languages(text: &str) -> Vec<Language> {
     } else if text.chars().any(|ch| {
         matches!(
             ch,
-            'é' | 'è' | 'ê' | 'ë' | 'à' | 'â' | 'ç' | 'î' | 'ï' | 'ô' | 'ù' | 'û' | 'ÿ' | 'œ' | 'æ'
-                | 'É' | 'È' | 'Ê' | 'Ë' | 'À' | 'Â' | 'Ç' | 'Î' | 'Ï' | 'Ô' | 'Ù' | 'Û' | 'Ÿ' | 'Œ' | 'Æ'
+            'é' | 'è'
+                | 'ê'
+                | 'ë'
+                | 'à'
+                | 'â'
+                | 'ç'
+                | 'î'
+                | 'ï'
+                | 'ô'
+                | 'ù'
+                | 'û'
+                | 'ÿ'
+                | 'œ'
+                | 'æ'
+                | 'É'
+                | 'È'
+                | 'Ê'
+                | 'Ë'
+                | 'À'
+                | 'Â'
+                | 'Ç'
+                | 'Î'
+                | 'Ï'
+                | 'Ô'
+                | 'Ù'
+                | 'Û'
+                | 'Ÿ'
+                | 'Œ'
+                | 'Æ'
         )
     }) {
         &[Language::French]
@@ -857,8 +883,9 @@ fn query_database(db_path: &Path, word: &str) -> Result<Option<String>, Translat
     let mut seen = HashSet::new();
     let mut definitions = Vec::new();
     for row in rows {
-        let def = row
-            .map_err(|_| TranslationError::Runtime("Could not query the local FreeDict database."))?;
+        let def = row.map_err(|_| {
+            TranslationError::Runtime("Could not query the local FreeDict database.")
+        })?;
         let trimmed = def.trim();
         if !trimmed.is_empty() && seen.insert(trimmed.to_owned()) {
             definitions.push(trimmed.to_owned());

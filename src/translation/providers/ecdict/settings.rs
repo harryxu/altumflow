@@ -22,15 +22,12 @@ use gpui::{
     px,
 };
 
-use crate::translation::{
-    TranslationBackend, TranslationProvider, UnconfiguredBackend,
-    ecdict::{self, DownloadStage, ECDICT_PROVIDER, EcdictBackend, MISSING_DATABASE_ERROR},
-};
-
-use super::{
+use super::{DownloadStage, ECDICT_PROVIDER, EcdictBackend, MISSING_DATABASE_ERROR};
+use crate::settings::{
     AppSettings, ProviderChanged, ProviderPanel, ProviderSettings, SettingsWindow, matches_query,
     preferences::{ConfigFile, ProviderToggle},
 };
+use crate::translation::{TranslationBackend, TranslationProvider, UnconfiguredBackend};
 
 const ECDICT_KEYWORDS: &[&str] = &[
     "ECDICT",
@@ -50,7 +47,7 @@ enum DownloadState {
     },
 }
 
-pub(super) fn provider_settings(
+pub(crate) fn provider_settings(
     preferences: ConfigFile,
     cx: &mut Context<AppSettings>,
 ) -> Rc<dyn ProviderSettings> {
@@ -59,7 +56,7 @@ pub(super) fn provider_settings(
 }
 
 #[cfg(test)]
-pub(super) fn provider_settings_with_db_path(
+fn provider_settings_with_db_path(
     preferences: ConfigFile,
     db_path: Option<PathBuf>,
     cx: &mut Context<AppSettings>,
@@ -128,7 +125,7 @@ impl EventEmitter<ProviderChanged> for EcdictSettings {}
 
 impl EcdictSettings {
     fn load(preferences: ConfigFile) -> Self {
-        Self::with_db_path(preferences, ecdict::default_database_path())
+        Self::with_db_path(preferences, super::default_database_path())
     }
 
     fn with_db_path(preferences: ConfigFile, db_path: Option<PathBuf>) -> Self {
@@ -180,7 +177,7 @@ impl EcdictSettings {
 
         let (progress_tx, progress_rx) = async_channel::unbounded();
         let worker = cx.background_spawn(async move {
-            ecdict::download_database(&target_path, &cancel, |stage| {
+            super::download_database(&target_path, &cancel, |stage| {
                 let _ = progress_tx.try_send(stage);
             })
         });
@@ -225,7 +222,7 @@ impl EcdictSettings {
         let Some(path) = &self.db_path else {
             return;
         };
-        match ecdict::delete_database(path) {
+        match super::delete_database(path) {
             Ok(()) => {
                 self.action_error = None;
             }
@@ -398,5 +395,67 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.1} KB", bytes as f64 / KB)
     } else {
         format!("{bytes} B")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::tests::{open_settings_with, type_search};
+    use gpui::{TestAppContext, test::TestWindowExt};
+
+    #[gpui::test]
+    async fn ecdict_panel_shows_language_note_and_database_states(cx: &mut TestAppContext) {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("altumflow-settings-ecdict-{unique}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("stardict.db");
+
+        let (handle, view, _) = open_settings_with(
+            |cx| {
+                let config = ConfigFile::default();
+                let providers = vec![provider_settings_with_db_path(
+                    config.clone(),
+                    Some(db_path.clone()),
+                    cx,
+                )];
+                AppSettings::with_providers(config, providers, cx)
+            },
+            cx,
+        )
+        .await;
+
+        type_search(handle, &view, "ecdict", cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("provider-enabled-ecdict").is_some());
+            assert!(window.try_find("ecdict-download").is_some());
+            assert!(window.try_find("ecdict-delete").is_none());
+        })
+        .unwrap();
+
+        std::fs::write(&db_path, b"fixture-db").unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("ecdict-download").is_none());
+            assert!(window.try_find("ecdict-redownload").is_some());
+            assert!(window.try_find("ecdict-delete").is_some());
+            window.click("ecdict-delete", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        assert!(!db_path.exists());
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("ecdict-download").is_some());
+            assert!(window.try_find("ecdict-delete").is_none());
+        })
+        .unwrap();
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

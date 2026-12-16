@@ -1,14 +1,18 @@
+mod settings;
+
+pub(super) use settings::provider_settings;
+
 use serde_json::Value;
 use url::Url;
 
-use super::{
+use crate::translation::{
     Language, ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
     http::{self, RequestError},
 };
 
-pub(crate) const BING_PROVIDER: BingProvider = BingProvider;
+const BING_PROVIDER: BingProvider = BingProvider;
 
-pub(crate) struct BingProvider;
+struct BingProvider;
 
 impl TranslationProvider for BingProvider {
     fn id(&self) -> ProviderId {
@@ -20,7 +24,7 @@ impl TranslationProvider for BingProvider {
     }
 
     fn icon(&self) -> Option<&'static [u8]> {
-        Some(include_bytes!("../../assets/providers/bing.svg"))
+        Some(include_bytes!("icon.svg"))
     }
 }
 
@@ -31,12 +35,12 @@ const REQUEST_FAILED: &str = "Bing Translator could not complete the request.";
 const RATE_LIMIT: &str = "The Bing Translator rate limit was reached.";
 const TOO_LONG: &str = "The source text is too long for Bing Translator.";
 
-pub(crate) struct BingBackend {
+struct BingBackend {
     endpoint: String,
 }
 
 impl BingBackend {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self {
             endpoint: WEBSITE.to_owned(),
         }

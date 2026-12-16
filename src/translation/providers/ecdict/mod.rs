@@ -1,3 +1,7 @@
+mod settings;
+
+pub(super) use settings::provider_settings;
+
 use std::{
     env,
     ffi::OsStr,
@@ -13,14 +17,14 @@ use std::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use zip::ZipArchive;
 
-use super::{
+use crate::translation::{
     Language, ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
 };
 
-pub(crate) const ECDICT_PROVIDER: EcdictProvider = EcdictProvider;
-pub(crate) const MISSING_DATABASE_ERROR: &str = "Download the ECDICT database in Settings.";
+const ECDICT_PROVIDER: EcdictProvider = EcdictProvider;
+const MISSING_DATABASE_ERROR: &str = "Download the ECDICT database in Settings.";
 
-pub(crate) struct EcdictProvider;
+struct EcdictProvider;
 
 impl TranslationProvider for EcdictProvider {
     fn id(&self) -> ProviderId {
@@ -32,7 +36,7 @@ impl TranslationProvider for EcdictProvider {
     }
 }
 
-pub(crate) const ECDICT_ARCHIVE_URL: &str =
+const ECDICT_ARCHIVE_URL: &str =
     "https://github.com/skywind3000/ECDICT/releases/download/1.0.28/ecdict-sqlite-28.zip";
 
 const TRIM_CHARS: &[char] = &[
@@ -40,12 +44,12 @@ const TRIM_CHARS: &[char] = &[
     '“', '”', '‘', '’',
 ];
 
-pub(crate) struct EcdictBackend {
+struct EcdictBackend {
     db_path: PathBuf,
 }
 
 impl EcdictBackend {
-    pub(crate) fn new(db_path: PathBuf) -> Self {
+    fn new(db_path: PathBuf) -> Self {
         Self { db_path }
     }
 }
@@ -136,7 +140,7 @@ fn strip_word(word: &str) -> String {
         .collect()
 }
 
-pub(crate) fn default_database_path() -> Option<PathBuf> {
+fn default_database_path() -> Option<PathBuf> {
     env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -145,12 +149,12 @@ pub(crate) fn default_database_path() -> Option<PathBuf> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DownloadStage {
+enum DownloadStage {
     Downloading { bytes: u64 },
     Extracting,
 }
 
-pub(crate) fn download_database(
+fn download_database(
     target_db_path: &Path,
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(DownloadStage),
@@ -223,10 +227,7 @@ pub(crate) fn download_database(
     extract_result
 }
 
-pub(crate) fn extract_stardict_db(
-    archive_path: &Path,
-    target_db_path: &Path,
-) -> Result<(), String> {
+fn extract_stardict_db(archive_path: &Path, target_db_path: &Path) -> Result<(), String> {
     let parent = target_db_path
         .parent()
         .ok_or_else(|| "Invalid ECDICT database path.".to_owned())?;
@@ -269,7 +270,7 @@ pub(crate) fn extract_stardict_db(
     result
 }
 
-pub(crate) fn delete_database(db_path: &Path) -> io::Result<()> {
+fn delete_database(db_path: &Path) -> io::Result<()> {
     match fs::remove_file(db_path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),

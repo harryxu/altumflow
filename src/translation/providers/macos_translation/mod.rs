@@ -1,22 +1,22 @@
+mod settings;
+
+pub(super) use settings::provider_settings;
+
 use std::{ptr, slice};
 
-use super::{
+use crate::translation::{
     Language, ProviderId, Translation, TranslationBackend, TranslationError, TranslationProvider,
 };
 
-pub(crate) const MACOS_TRANSLATION_PROVIDER: MacosTranslationProvider = MacosTranslationProvider;
+const MACOS_TRANSLATION_PROVIDER: MacosTranslationProvider = MacosTranslationProvider;
 
-pub(crate) const UNAVAILABLE_OS_ERROR: &str =
+const UNAVAILABLE_OS_ERROR: &str =
     "macOS Translation requires macOS 26 or later for offline translation.";
-pub(crate) const LANGUAGE_PACK_NOT_INSTALLED_ERROR: &str =
-    "The offline language pack for this language pair is not installed. Download it in macOS System Settings -> General -> Language & Region -> Translation Languages.";
-pub(crate) const UNSUPPORTED_PAIR_ERROR: &str =
-    "macOS Translation does not support this language pair.";
-pub(crate) const UNABLE_TO_IDENTIFY_ERROR: &str =
-    "macOS Translation could not identify the source language.";
-pub(crate) const NOTHING_TO_TRANSLATE_ERROR: &str = "There is no text to translate.";
-pub(crate) const TRANSLATION_FAILED_ERROR: &str =
-    "macOS Translation could not complete the request.";
+const LANGUAGE_PACK_NOT_INSTALLED_ERROR: &str = "The offline language pack for this language pair is not installed. Download it in macOS System Settings -> General -> Language & Region -> Translation Languages.";
+const UNSUPPORTED_PAIR_ERROR: &str = "macOS Translation does not support this language pair.";
+const UNABLE_TO_IDENTIFY_ERROR: &str = "macOS Translation could not identify the source language.";
+const NOTHING_TO_TRANSLATE_ERROR: &str = "There is no text to translate.";
+const TRANSLATION_FAILED_ERROR: &str = "macOS Translation could not complete the request.";
 
 const STATUS_OK: i32 = 0;
 const STATUS_UNAVAILABLE_OS: i32 = 1;
@@ -52,7 +52,7 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-pub(crate) struct MacosTranslationProvider;
+struct MacosTranslationProvider;
 
 impl TranslationProvider for MacosTranslationProvider {
     fn id(&self) -> ProviderId {
@@ -69,14 +69,14 @@ impl TranslationProvider for MacosTranslationProvider {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LanguagePackStatus {
+enum LanguagePackStatus {
     Installed,
     Supported,
     Unsupported,
     UnavailableOs,
 }
 
-pub(crate) fn language_code(language: Language) -> &'static str {
+fn language_code(language: Language) -> &'static str {
     match language {
         Language::English => "en",
         Language::Chinese => "zh-Hans",
@@ -87,7 +87,7 @@ pub(crate) fn language_code(language: Language) -> &'static str {
     }
 }
 
-pub(crate) fn check_pair_availability(source: Language, target: Language) -> LanguagePackStatus {
+fn check_pair_availability(source: Language, target: Language) -> LanguagePackStatus {
     let source_code = language_code(source);
     let target_code = language_code(target);
     // SAFETY: Passes valid UTF-8 byte slices and lengths to the Swift bridge.
@@ -108,23 +108,22 @@ pub(crate) fn check_pair_availability(source: Language, target: Language) -> Lan
     }
 }
 
-type TranslateFn = Box<
-    dyn Fn(&str, Option<&str>, &str) -> Result<String, TranslationError> + Send + Sync,
->;
+type TranslateFn =
+    Box<dyn Fn(&str, Option<&str>, &str) -> Result<String, TranslationError> + Send + Sync>;
 
-pub(crate) struct MacosTranslationBackend {
+struct MacosTranslationBackend {
     translate: TranslateFn,
 }
 
 impl MacosTranslationBackend {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self {
             translate: Box::new(translate_via_framework),
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn with_translator(
+    fn with_translator(
         translate: impl Fn(&str, Option<&str>, &str) -> Result<String, TranslationError>
         + Send
         + Sync
@@ -256,10 +255,11 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::<(String, Option<String>, String)>::new()));
         let seen_clone = seen.clone();
         let backend = MacosTranslationBackend::with_translator(move |text, src, dst| {
-            seen_clone
-                .lock()
-                .unwrap()
-                .push((text.to_owned(), src.map(str::to_owned), dst.to_owned()));
+            seen_clone.lock().unwrap().push((
+                text.to_owned(),
+                src.map(str::to_owned),
+                dst.to_owned(),
+            ));
             match (text, src, dst) {
                 ("Hello world", None, "zh-Hans") => Ok("  你好世界  ".into()),
                 ("Missing pack", Some("en"), "ja") => Err(TranslationError::Configuration(

@@ -24,20 +24,17 @@ use gpui::{
     px,
 };
 
-use crate::{
-    translation::{
-        Language, TranslationBackend, TranslationProvider, UnconfiguredBackend,
-        freedict::{
-            self, Catalog, CatalogEntry, DownloadStage, FREEDICT_PROVIDER, FreeDictBackend,
-            LanguagePair, NO_DATABASES_ERROR,
-        },
-    },
-    ui::SelectOption,
-};
-
 use super::{
+    Catalog, CatalogEntry, DownloadStage, FREEDICT_PROVIDER, FreeDictBackend, LanguagePair,
+    NO_DATABASES_ERROR,
+};
+use crate::settings::{
     AppSettings, ProviderChanged, ProviderPanel, ProviderSettings, SettingsWindow, matches_query,
     preferences::{ConfigFile, ProviderToggle},
+};
+use crate::{
+    translation::{Language, TranslationBackend, TranslationProvider, UnconfiguredBackend},
+    ui::SelectOption,
 };
 
 const FREEDICT_KEYWORDS: &[&str] = &[
@@ -73,7 +70,7 @@ enum DownloadState {
     },
 }
 
-pub(super) fn provider_settings(
+pub(crate) fn provider_settings(
     preferences: ConfigFile,
     cx: &mut Context<AppSettings>,
 ) -> Rc<dyn ProviderSettings> {
@@ -82,7 +79,7 @@ pub(super) fn provider_settings(
 }
 
 #[cfg(test)]
-pub(super) fn provider_settings_with_data_dir(
+fn provider_settings_with_data_dir(
     preferences: ConfigFile,
     data_dir: Option<PathBuf>,
     catalog: Option<Catalog>,
@@ -218,10 +215,8 @@ impl EventEmitter<ProviderChanged> for FreeDictSettings {}
 
 impl FreeDictSettings {
     fn load(preferences: ConfigFile) -> Self {
-        let data_dir = freedict::default_data_dir();
-        let catalog = data_dir
-            .as_deref()
-            .and_then(freedict::load_cached_catalog);
+        let data_dir = super::default_data_dir();
+        let catalog = data_dir.as_deref().and_then(super::load_cached_catalog);
         Self {
             toggle: ProviderToggle::load(&FREEDICT_PROVIDER, preferences),
             data_dir,
@@ -242,11 +237,7 @@ impl FreeDictSettings {
         data_dir: Option<PathBuf>,
         catalog: Option<Catalog>,
     ) -> Self {
-        let catalog = catalog.or_else(|| {
-            data_dir
-                .as_deref()
-                .and_then(freedict::load_cached_catalog)
-        });
+        let catalog = catalog.or_else(|| data_dir.as_deref().and_then(super::load_cached_catalog));
         Self {
             toggle: ProviderToggle::load(&FREEDICT_PROVIDER, preferences),
             data_dir,
@@ -320,7 +311,7 @@ impl FreeDictSettings {
         self.catalog_state = CatalogState::Loading;
         cx.notify();
 
-        let worker = cx.background_spawn(async move { freedict::fetch_catalog(&data_dir) });
+        let worker = cx.background_spawn(async move { super::fetch_catalog(&data_dir) });
         cx.spawn(async move |settings, cx| {
             let result = worker.await;
             let _ = settings.update(cx, |settings, cx| {
@@ -365,7 +356,7 @@ impl FreeDictSettings {
 
         let (progress_tx, progress_rx) = async_channel::unbounded();
         let worker = cx.background_spawn(async move {
-            freedict::download_dictionary(&data_dir, &entry, &cancel, |stage| {
+            super::download_dictionary(&data_dir, &entry, &cancel, |stage| {
                 let _ = progress_tx.try_send(stage);
             })
         });
@@ -418,7 +409,7 @@ impl FreeDictSettings {
         let Some(data_dir) = &self.data_dir else {
             return;
         };
-        match freedict::delete_dictionary(data_dir, pair) {
+        match super::delete_dictionary(data_dir, pair) {
             Ok(()) => {
                 self.action_error = None;
                 cx.emit(ProviderChanged(FREEDICT_PROVIDER.id()));
@@ -463,7 +454,7 @@ impl FreeDictSettings {
         };
         let installed_list = data_dir
             .as_deref()
-            .map(freedict::list_installed_dictionaries)
+            .map(super::list_installed_dictionaries)
             .unwrap_or_default();
         let selected_installed = installed_list
             .iter()
@@ -890,5 +881,96 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.1} KB", bytes as f64 / KB)
     } else {
         format!("{bytes} B")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::tests::{open_settings_with, type_search};
+    use gpui::{TestAppContext, test::TestWindowExt};
+
+    #[gpui::test]
+    async fn freedict_panel_checks_selected_pair_and_manages_installed_dictionaries(
+        cx: &mut TestAppContext,
+    ) {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("altumflow-settings-freedict-{unique}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let catalog = super::super::parse_catalog_json(
+        br#"[
+            {
+                "name": "eng-zho",
+                "headwords": 15000,
+                "releases": [
+                    {"platform": "dictd", "version": "0.2", "size": 1048576, "URL": "https://example.test/eng-zho.tar.xz"}
+                ]
+            },
+            {
+                "name": "eng-deu",
+                "headwords": 140000,
+                "releases": [
+                    {"platform": "dictd", "version": "1.9", "size": 5242880, "URL": "https://example.test/eng-deu.tar.xz"}
+                ]
+            }
+        ]"#,
+    )
+    .unwrap();
+
+        let (handle, view, _) = open_settings_with(
+            |cx| {
+                let config = ConfigFile::default();
+                let providers = vec![provider_settings_with_data_dir(
+                    config.clone(),
+                    Some(dir.clone()),
+                    Some(catalog),
+                    cx,
+                )];
+                AppSettings::with_providers(config, providers, cx)
+            },
+            cx,
+        )
+        .await;
+
+        type_search(handle, &view, "freedict", cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("provider-enabled-freedict").is_some());
+            // Default selection (English -> Chinese) is in catalog but not downloaded yet.
+            assert!(window.try_find("freedict-download").is_some());
+            assert!(window.try_find("freedict-delete-selected").is_none());
+            assert!(window.try_find("freedict-installed-eng-zho").is_none());
+        })
+        .unwrap();
+
+        // Simulate downloaded English -> Chinese database.
+        let db_path = dir.join("eng-zho.db");
+        std::fs::write(&db_path, b"fixture-db").unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("freedict-download").is_none());
+            assert!(window.try_find("freedict-redownload").is_some());
+            assert!(window.try_find("freedict-delete-selected").is_some());
+            assert!(window.try_find("freedict-redownload-eng-zho").is_some());
+            assert!(window.try_find("freedict-delete-eng-zho").is_some());
+            window.click("freedict-delete-eng-zho", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        assert!(!db_path.exists());
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("freedict-download").is_some());
+            assert!(window.try_find("freedict-delete-selected").is_none());
+            assert!(window.try_find("freedict-delete-eng-zho").is_none());
+        })
+        .unwrap();
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

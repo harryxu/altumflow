@@ -16,18 +16,17 @@ use gpui::{
     px,
 };
 
+use super::{FreeGoogleBackend, GOOGLE_PROVIDER, GoogleBackend};
+use crate::settings::{
+    AppSettings, ProviderChanged, ProviderPanel, ProviderSettings, SettingsWindow, matches_query,
+    preferences::{ConfigFile, ProviderToggle},
+};
 use crate::{
     translation::{
         MAX_SOURCE_BYTES, TranslationBackend, TranslationProvider, UnconfiguredBackend,
         clamp_paste_str,
-        google::{FreeGoogleBackend, GOOGLE_PROVIDER, GoogleBackend},
     },
     ui::SelectOption,
-};
-
-use super::{
-    AppSettings, ProviderChanged, ProviderPanel, ProviderSettings, SettingsWindow, matches_query,
-    preferences::{ConfigFile, ProviderToggle},
 };
 
 const GOOGLE_CREDENTIAL: &str = "io.github.harryxu.Altumflow/google-cloud-translation";
@@ -92,7 +91,7 @@ impl Mode {
     }
 }
 
-pub(super) fn provider_settings(
+pub(crate) fn provider_settings(
     preferences: ConfigFile,
     cx: &mut Context<AppSettings>,
 ) -> Rc<dyn ProviderSettings> {
@@ -614,4 +613,23 @@ fn setup_link(id: &'static str, label: &'static str, url: &'static str) -> Butto
         .small()
         .self_start()
         .on_click(move |_, _, cx| cx.open_url(url))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext, TestAppContext, test::TestWindowExt};
+
+    use crate::settings::tests::{open_settings, type_search};
+
+    #[gpui::test]
+    async fn credentials_search_shows_only_matching_groups(cx: &mut TestAppContext) {
+        let (handle, view, _) = open_settings(cx).await;
+        type_search(handle, &view, "credentials", cx);
+        cx.update_window(handle, |_, window, _| {
+            assert!(window.try_find("save-key").is_some());
+            assert!(window.try_find("enable-translation").is_some());
+            assert!(window.try_find("google-mode").is_none());
+        })
+        .unwrap();
+    }
 }
