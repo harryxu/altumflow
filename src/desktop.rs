@@ -55,6 +55,11 @@ pub trait PopupHost: Send + Sync {
     /// initial pin restoration out-of-process.
     fn manages_dismiss_and_pin_on_open(&self) -> bool;
 
+    /// A queued focus-loss notification may already be stale on some desktops.
+    fn popup_still_focused(&self) -> bool {
+        false
+    }
+
     /// Applies the window mode and focus-loss policy in the desktop compositor.
     /// Call from a background executor because this may perform blocking IPC.
     fn set_mode(&self, mode: PopupMode, auto_dismiss: bool) -> Result<()>;

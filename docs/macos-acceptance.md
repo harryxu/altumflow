@@ -42,3 +42,4 @@ Manual end-to-end verification for Altumflow on macOS (see [ADR 0009](adr/0009-m
 - [ ] Press `Cmd+,` in the popup → opens Settings; press `Cmd+W` in Settings → closes Settings.
 - [ ] Enable **Pin** → switch to another app or full-screen Space; confirm the popup stays floating on top. Trigger the global shortcut again → focuses the existing popup and replaces its content.
 - [ ] Disable **Pin** → click another app; confirm the popup auto-dismisses.
+- [ ] With Settings closed, choose **Window**, then **Popup** from the mode dropdown. Confirm the Dock icon disappears, the translation window still accepts typing, and clicking another app dismisses it.

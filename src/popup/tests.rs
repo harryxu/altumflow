@@ -124,12 +124,17 @@ impl ProviderPanel for StubPanel {
 
 #[derive(Default)]
 struct FakePopupHost {
+    still_focused: Mutex<bool>,
     manages_dismiss_and_pin: bool,
     fail_pin: bool,
     mode_calls: Mutex<Vec<(PopupMode, bool)>>,
 }
 
 impl PopupHost for FakePopupHost {
+    fn popup_still_focused(&self) -> bool {
+        *self.still_focused.lock().unwrap()
+    }
+
     fn manages_dismiss_and_pin_on_open(&self) -> bool {
         self.manages_dismiss_and_pin
     }
@@ -755,9 +760,8 @@ async fn failed_window_mode_change_shows_warning_without_touching_compositor(
     let dir = std::env::temp_dir().join(format!("altumflow-popup-pin-{unique}"));
     let config = ConfigFile::with_directory(dir.clone());
     let host = Arc::new(FakePopupHost {
-        manages_dismiss_and_pin: false,
         fail_pin: true,
-        mode_calls: Mutex::new(Vec::new()),
+        ..Default::default()
     });
     let providers = vec![StubProviderSettings::new(
         STUB_READY,
@@ -1203,6 +1207,47 @@ async fn restored_window_and_settings_share_dock_visibility(cx: &mut TestAppCont
         assert!(!desktop::window_mode::dock_visible(cx));
     })
     .unwrap();
+}
+
+#[gpui::test]
+async fn window_to_popup_ignores_stale_blur_then_closes_on_real_blur(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Arc::new(FakePopupHost::default());
+    let (handle, view, settings) = open_popup_with_host(
+        None,
+        ConfigFile::with_directory(dir.path().to_owned()),
+        vec![],
+        host.clone(),
+        true,
+        cx,
+    )
+    .await;
+    let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        view.update(cx, |popup, cx| popup.set_mode(PopupMode::Window, window, cx));
+        window.render_frame(cx);
+        window.click("popup", cx);
+        window.render_frame(cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(settings.read(cx).popup_mode(), PopupMode::Popup));
+
+    // AppKit has restored the key window before GPUI delivers the queued blur.
+    *host.still_focused.lock().unwrap() = true;
+    visual.deactivate_window();
+    cx.run_until_parked();
+    assert!(cx.windows().contains(&handle));
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    *host.still_focused.lock().unwrap() = false;
+    visual.deactivate_window();
+    cx.run_until_parked();
+    assert!(!cx.windows().contains(&handle));
 }
 
 #[gpui::test]

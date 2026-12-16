@@ -314,6 +314,7 @@ impl Popup {
                                 } else if popup.should_auto_dismiss(cx)
                                     && has_focused
                                     && !popup.settings.read(cx).window_is_open()
+                                    && !popup.host.popup_still_focused()
                                 {
                                     window.remove_window();
                                 }

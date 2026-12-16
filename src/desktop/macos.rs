@@ -52,6 +52,10 @@ pub fn system_popup_host() -> Arc<dyn PopupHost> {
 struct SystemPopupHost;
 
 impl PopupHost for SystemPopupHost {
+    fn popup_still_focused(&self) -> bool {
+        window::focused_popup().is_some()
+    }
+
     fn manages_dismiss_and_pin_on_open(&self) -> bool {
         false
     }

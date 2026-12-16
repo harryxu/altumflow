@@ -77,15 +77,26 @@ pub(crate) fn activation_policy_for_dock(visible: bool) -> NSApplicationActivati
     }
 }
 
+pub(super) fn focused_popup() -> Option<Retained<NSWindow>> {
+    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+    app.keyWindow()
+        .filter(|window| app.isActive() && window.title().to_string() == POPUP_WINDOW_TITLE)
+}
+
 pub(super) fn set_dock_visible(visible: bool) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     let app = NSApplication::sharedApplication(mtm);
+    // Switching to Accessory can resign the key window while hiding the Dock icon.
+    let popup = if visible { None } else { focused_popup() };
     app.setActivationPolicy(activation_policy_for_dock(visible));
-    if visible {
+    if visible || popup.is_some() {
         #[allow(deprecated)]
         app.activateIgnoringOtherApps(true);
+    }
+    if let Some(popup) = popup {
+        popup.makeKeyWindow();
     }
 }
 
