@@ -325,12 +325,13 @@ Each build checks the worker, its version and its protocol before writing `targe
 
 #### Release a native worker
 
-See [ADR 0010](adr/0010-piper-worker-releases.md). Enable GitHub Actions pull request creation in the repository's Actions settings for the two automated PRs.
+See [ADR 0010](adr/0010-piper-worker-releases.md). Allow GitHub Actions to create pull requests for dependency updates. The release workflow uses the built-in `GITHUB_TOKEN` with `contents: write` and requires permission to push directly to the default branch.
 
 1. The daily dependency workflow runs at 00:17 UTC. It tests proposed pins on both platforms before opening a PR. Run `python3 scripts/piper-dependencies.py update` to refresh them locally. Review changes before merging. This does not release a worker.
 2. Set the version in [the worker manifest](../src/speech/providers/piper/worker/Cargo.toml) and update its Cargo.lock. Change [protocol-version](../src/speech/providers/piper/protocol-version) only for an incompatible protocol change. Commit on the default branch. Manually dispatch **Release Piper worker** to check both packages without publishing.
 3. Push a matching tag, for example `piper-v0.1.0`. The release includes both ZIPs, `manifest.json`, `SHA256SUMS`, and sources with these instructions. The sources archive contains the tagged tree, upstream source tarballs and vendored worker crates. Packaging fetches the prebuilt ONNX Runtime asset identified by the lock file. To build using the bundled crates, configure Cargo's crates.io source replacement to point to the extracted `vendor/` directory.
-4. Review the adoption PR. It updates [Linux](../src/speech/providers/piper/package.rs) and [macOS](../src/speech/providers/piper/package_macos.rs) download metadata after verifying the published files. To reproduce the change, download the manifest and both ZIPs to one directory and run `python3 scripts/piper-release.py adopt <directory>` at the matching worker revision. Never overwrite a published release.
+4. The `adopt` job verifies the default branch's worker version, downloads the published manifest and ZIPs, and verifies their hashes against the build. It commits only the [Linux](../src/speech/providers/piper/package.rs) and [macOS](../src/speech/providers/piper/package_macos.rs) download metadata directly to the default branch. Check the workflow summary for the commit link or confirmation that both files already match.
+5. If the branch advances or rejects the push, the release remains published. Resolve the cause and rerun only the failed `adopt` job if the worker version still matches. Never move the tag or replace the published assets.
 
 #### Client installation
 

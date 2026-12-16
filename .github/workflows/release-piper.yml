@@ -30,6 +30,8 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-24.04
+    outputs:
+      manifest_sha256: ${{ steps.manifest.outputs.sha256 }}
     permissions:
       contents: write
     steps:
@@ -41,7 +43,11 @@ jobs:
           pattern: worker-*
           merge-multiple: true
           path: dist
-      - run: python3 scripts/piper-release.py manifest dist
+      - name: Generate release manifest
+        id: manifest
+        run: |
+          python3 scripts/piper-release.py manifest dist
+          echo "sha256=$(sha256sum dist/manifest.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - name: Publish both platforms together
         if: github.event_name == 'push'
         env:
@@ -57,7 +63,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      pull-requests: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -65,16 +70,25 @@ jobs:
       - name: Verify published downloads
         env:
           GH_TOKEN: ${{ github.token }}
+          MANIFEST_SHA256: ${{ needs.release.outputs.manifest_sha256 }}
         run: |
           python3 scripts/piper-release.py validate "$GITHUB_REF_NAME"
           gh release download "$GITHUB_REF_NAME" --dir dist --pattern '*.zip' --pattern manifest.json
+          test "$(sha256sum dist/manifest.json | cut -d ' ' -f 1)" = "$MANIFEST_SHA256"
           python3 scripts/piper-release.py adopt dist
-      - uses: peter-evans/create-pull-request@v7
-        with:
-          branch: automation/${{ github.ref_name }}
-          title: Adopt ${{ github.ref_name }}
-          commit-message: Adopt ${{ github.ref_name }}
-          body: Both published worker archives match the release manifest.
-          add-paths: |
-            src/speech/providers/piper/package.rs
-            src/speech/providers/piper/package_macos.rs
+      - name: Commit verified worker metadata to the default branch
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          files=(src/speech/providers/piper/{package,package_macos}.rs)
+          if git diff --quiet HEAD -- "${files[@]}"; then
+            echo "Worker metadata already matches $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git diff --check HEAD -- "${files[@]}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --only -m "chore(piper): adopt worker ${GITHUB_REF_NAME#piper-}" -- "${files[@]}"
+          git push origin "HEAD:refs/heads/$BRANCH"
+          sha=$(git rev-parse HEAD)
+          echo "Updated [$BRANCH]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$sha) for $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"

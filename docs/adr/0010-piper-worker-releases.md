@@ -2,11 +2,10 @@
 
 Status: Accepted.
 
-The [current packaging script](../../scripts/package-piper.sh) resolves upstream
-releases on every build. Linux and macOS can pick different versions, and each
-ZIP digest produces a different release tag. We will separate dependency updates,
-worker releases, and adoption by Altumflow so that each can be reviewed and
-shipped on its own schedule.
+Previously, each platform resolved upstream releases at build time and used a
+separate release tag derived from its ZIP digest. We now review dependency
+changes independently, publish one worker release for both platforms and
+automatically pin its verified assets for the next Altumflow build.
 
 ## Update dependencies through pull requests
 
@@ -42,10 +41,17 @@ archives under an existing tag.
 
 ## Adopt a worker in Altumflow
 
-After publication, open a separate pull request updating
+After publication, the release workflow checks out the default branch and
+requires its worker version to match the release tag. It downloads the published
+manifest and ZIPs, checks the manifest against the digest from the build, and
+verifies both archives against the manifest. It commits only
 [`package.rs`](../../src/speech/providers/piper/package.rs) and
-[`package_macos.rs`](../../src/speech/providers/piper/package_macos.rs) from the
-published manifest. Verify the release downloads against the manifest first.
+[`package_macos.rs`](../../src/speech/providers/piper/package_macos.rs) directly
+to the default branch. These files are generated entirely from verified release
+data. Upstream dependency changes still require a pull request.
+
+Skip the commit when both files already match. Never force-push. A rejected
+push leaves the release intact and the adoption job can be retried separately.
 
 Keep the [installer](../../src/speech/providers/piper/runtime.rs) pinned to the
 URL, size and SHA-256 compiled into each Altumflow build. **Install Piper**
