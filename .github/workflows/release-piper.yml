@@ -89,7 +89,7 @@ jobs:
           git diff --check HEAD -- "${files[@]}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit --only -m "chore(piper): adopt worker ${GITHUB_REF_NAME#piper-}" -- "${files[@]}"
+          git commit --only -m "chore(piper): adopt Piper Worker ${GITHUB_REF_NAME#piper-}" -- "${files[@]}"
           git push origin "HEAD:refs/heads/$BRANCH"
           sha=$(git rev-parse HEAD)
           echo "Updated [$BRANCH]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$sha) for $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"
