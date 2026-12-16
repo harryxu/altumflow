@@ -955,6 +955,17 @@ pub(crate) fn choose_speech_provider(
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("speech-providers").value(), Some(label));
+        let provider = window.find("speech-sidebar-provider");
+        assert_eq!(provider.value(), Some(label));
+        let title = format!("Speech, {label}");
+        let row = window
+            .find_all("sidebar-item")
+            .into_iter()
+            .find(|item| item.label() == Some(title.as_str()))
+            .unwrap()
+            .bounds();
+        assert!(provider.bounds().origin.x > row.center().x);
+        assert!(provider.bounds().right() <= row.right());
     })
     .unwrap();
 }

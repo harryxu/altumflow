@@ -5,6 +5,7 @@ mod speech;
 
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
+use altumflow::speech::settings::SpeechSettings;
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle,
     FontWeight, KeyBinding, Task, Window, WindowBounds, WindowDecorations, WindowOptions, actions,
@@ -650,10 +651,25 @@ impl Render for SettingsWindow {
             );
         }
         if speech_matches {
+            let provider = self
+                .settings
+                .read(cx)
+                .speech
+                .selected()
+                .map_or("None", |entry| entry.provider().name);
             sidebar_menu = sidebar_menu.child(
                 SidebarMenuItem::new("Speech")
                     .id("speech")
                     .icon(Icon::new(gpui::assets::IconName::Volume2))
+                    .accessibility_label(format!("Speech, {provider}"))
+                    .suffix(move |_, cx| {
+                        Label::new(provider)
+                            .id("speech-sidebar-provider")
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .max_w(relative(0.5))
+                            .truncate()
+                    })
                     .active(effective_selected == Some(Section::Speech))
                     .on_click(cx.listener(|view, _, _, cx| view.select(Section::Speech, cx))),
             );
