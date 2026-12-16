@@ -315,8 +315,12 @@ The [Piper backend](../src/speech/providers/piper/mod.rs) uses a Unix socket pai
 
 #### Linux x86_64 runtime
 
-Run `scripts/package-piper-linux.sh` on Linux x86_64 with Rust, ALSA development files, GCC/G++, CMake 3.26+, Ninja, curl, tar and zip. The script verifies the upstream archives and builds libpiper 1.9.2, eSpeak NG, OpenJTalk and the standalone Rust worker. The ZIP includes ONNX Runtime, eSpeak NG data and license files. Build on the oldest supported distribution to set the glibc and libstdc++ baseline.
+Run `scripts/package-piper-linux.sh` on Linux x86_64 with Rust, ALSA development files, GCC/G++, CMake 3.26+, Ninja, curl, tar and zip. Build on the oldest supported distribution to set the glibc and libstdc++ baseline.
 
-The output is `target/altumflow-piper-1.9.2-linux-x86_64.zip`. Pin its byte count and SHA-256 in [runtime.rs](../src/speech/providers/piper/runtime.rs) before building Altumflow. Builds with different toolchains can produce different hashes. Publish that exact file in the `harryxu/altumflow` GitHub release tagged `piper-1.9.2` with the corresponding sources and build instructions. Use a new release tag for changed artifacts so existing clients retain their pinned download.
+Each run resolves GitHub’s latest stable releases and downloads fresh archives for Piper, eSpeak NG, OpenJTalk and ONNX Runtime. When the OpenJTalk fork has no release, the script reads its commit from the selected Piper release. For eSpeak NG 1.52, the script exposes the existing clause terminator function through the API Piper expects.
+
+The script checks ONNX Runtime against GitHub’s release digest. For generated source archives, it records the first SHA-256 for each revision under `target/piper-tmp/` and rejects subsequent changes. The ZIP contains `versions.txt` with the selected revisions and hashes.
+
+After the worker passes its self-check, the script writes `target/altumflow-piper-<version>-<digest-prefix>-linux-x86_64.zip` and updates [package.rs](../src/speech/providers/piper/package.rs). Build Altumflow after packaging so it uses that archive’s name, size and SHA-256. Publish the exact ZIP and corresponding sources and build instructions under the GitHub release tag listed in `package.rs`. Commit the generated metadata with the app release.
 
 **Install Piper** checks for the ZIP under `$XDG_DATA_HOME/altumflow/piper` (default `~/.local/share/altumflow/piper`) first. Debug builds also look in the checkout’s `target/` directory. Otherwise the installer fetches the release asset. All paths use the same verification, staged extraction and worker self-check before the atomic switch to `native/`. The previous Python setup lives in `runtime/`. Voice files remain at the top level. Japanese installs only the dictionary files and license from the pinned pyopenjtalk-plus wheel into `openjtalk/` beside the model.

@@ -1,4 +1,4 @@
-//! libpiper 1.9.2 C ABI. Only the worker links against the downloaded libraries.
+//! libpiper C ABI. Only the worker links against the downloaded libraries.
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
 
@@ -44,7 +44,8 @@ unsafe extern "C" {
 
 pub fn compatible() -> bool {
     // The library owns this static, terminated version string.
-    unsafe { CStr::from_ptr(piper_version()) == c"1.9.2" }
+    let version = unsafe { CStr::from_ptr(piper_version()) };
+    version.to_bytes() == env!("PIPER_VERSION").as_bytes()
 }
 
 pub struct Voice(*mut c_void);

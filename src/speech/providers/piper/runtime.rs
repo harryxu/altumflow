@@ -11,12 +11,10 @@ use zip::ZipArchive;
 
 use super::voices::{download_file, run, verify};
 
-const ARCHIVE: &str = "altumflow-piper-1.9.2-linux-x86_64.zip";
-const RELEASE: &str = "https://github.com/harryxu/altumflow/releases/download/piper-1.9.2";
-const SHA256: &str = "32237699fe2f769c15fe80baa00812fbc2c6a3f1737b6639141f118fae525282";
-const SIZE: u64 = 18_137_022;
+include!("package.rs");
+
 pub(super) const BYTES: Option<u64> = Some(SIZE);
-pub(super) const INSTRUCTIONS: &str = "Piper reads text locally. Install the native engine (18.1 MB), then download a voice. Japanese includes an OpenJTalk dictionary.";
+pub(super) const INSTRUCTIONS: &str = "Piper reads text locally. Install the native engine, then download a voice. Japanese includes an OpenJTalk dictionary.";
 pub(super) const ERROR: &str = "Reinstall the Piper engine in Speech settings.";
 
 const DICTIONARY_URL: &str = "https://files.pythonhosted.org/packages/70/13/efdbebfc28c1b6c0844088779d95216da7684ca9bcda57833a968d1d8e9c/pyopenjtalk_plus-0.4.1.post10-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl";

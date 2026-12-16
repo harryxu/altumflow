@@ -93,7 +93,7 @@ macOS Speech uses `AVSpeechSynthesizer` locally. Choose a source language to ove
 Altumflow includes Piper in both debug and release builds on Linux and macOS. [Windows support](docs/speech.md#piper-platform-support) would require changes to how Altumflow communicates with Piper.
 
 1. Install `curl`. Linux x86_64 uses a native Rust worker with ALSA playback. On macOS and other Linux architectures, install [uv](https://docs.astral.sh/uv/getting-started/installation/) as well. Those Linux builds also require PortAudio.
-2. Open **Settings > Speech**, select **Piper**, and click **Install Piper**. On Linux x86_64 this installs the [native runtime](docs/speech.md#piper-platform-support) (about 18 MB). If upgrading from the Python engine, install the native engine once. Other platforms use a dedicated Python 3.11 environment.
+2. Open **Settings > Speech**, select **Piper**, and click **Install Piper**. On Linux x86_64 this installs the [native runtime](docs/speech.md#piper-platform-support). If upgrading from the Python engine, install the native engine once. Other platforms use a dedicated Python 3.11 environment.
 3. Under **Voices**, click **Download** beside each source language you want to hear. Click a voice name to open its [model card](https://huggingface.co/rhasspy/piper-voices) and check the license. Each model and configuration uses about 63–77 MB. On Linux x86_64 Japanese also downloads a 33 MB archive for the OpenJTalk dictionary. Download Japanese again if upgrading from Python.
 4. In the translation popup, choose the source language and click **Read aloud**. You can disconnect from the network after setup. Piper processes the text locally.
 
