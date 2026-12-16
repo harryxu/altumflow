@@ -1,0 +1,66 @@
+name: Build Piper workers
+
+on:
+  workflow_call:
+    inputs:
+      proposed-pins:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+          - os: macos-15
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v5
+        if: inputs.proposed-pins
+        with:
+          name: proposed-pins
+          path: scripts
+      - name: Install build dependencies
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          python -m pip install 'cmake==3.31.6' ninja
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y libasound2-dev
+          fi
+      - name: Package and self-check
+        run: scripts/package-piper-${{ matrix.platform }}.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker-${{ matrix.platform }}
+          path: target/altumflow-piper-*.zip
+          if-no-files-found: error
+      - name: Assemble corresponding sources
+        if: runner.os == 'Linux' && !inputs.proposed-pins
+        run: |
+          version=$(python3 scripts/piper-release.py validate)
+          mkdir -p target/sources/target/piper-inputs
+          git archive HEAD | tar xf - -C target/sources
+          cp target/piper-inputs/{piper,espeak,jtalk}-*.tgz target/sources/target/piper-inputs/
+          cargo vendor --locked --manifest-path src/speech/providers/piper/worker/Cargo.toml target/sources/vendor
+          tar czf "target/altumflow-piper-$version-sources.tar.gz" -C target/sources .
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux' && !inputs.proposed-pins
+        with:
+          name: worker-sources
+          path: target/altumflow-piper-*-sources.tar.gz
+          if-no-files-found: error

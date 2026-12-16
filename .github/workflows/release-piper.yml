@@ -1,0 +1,80 @@
+name: Release Piper worker
+
+on:
+  push:
+    tags: ['piper-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check worker version
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            python3 scripts/piper-release.py validate "$GITHUB_REF_NAME"
+          else
+            python3 scripts/piper-release.py validate
+          fi
+
+  build:
+    needs: validate
+    uses: ./.github/workflows/piper-build.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: worker-*
+          merge-multiple: true
+          path: dist
+      - run: python3 scripts/piper-release.py manifest dist
+      - name: Publish both platforms together
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest=false \
+            --title "Piper Worker ${GITHUB_REF_NAME#piper-v}" \
+            --notes "Build instructions are in docs/speech.md inside the sources archive."
+
+  adopt:
+    needs: release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Verify published downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/piper-release.py validate "$GITHUB_REF_NAME"
+          gh release download "$GITHUB_REF_NAME" --dir dist --pattern '*.zip' --pattern manifest.json
+          python3 scripts/piper-release.py adopt dist
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: automation/${{ github.ref_name }}
+          title: Adopt ${{ github.ref_name }}
+          commit-message: Adopt ${{ github.ref_name }}
+          body: Both published worker archives match the release manifest.
+          add-paths: |
+            src/speech/providers/piper/package.rs
+            src/speech/providers/piper/package_macos.rs

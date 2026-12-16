@@ -4,3 +4,5 @@ const RELEASE: &str =
     "https://github.com/harryxu/altumflow/releases/download/piper-1.9.2-9e42bfb25414";
 const SHA256: &str = "9e42bfb25414c038bc44bba09189eec30042abe2b53e1fc670549dda40b99cb5";
 const SIZE: u64 = 23629654;
+const VERSION: &str = "0.1.0-legacy";
+const PROTOCOL: u32 = 1;

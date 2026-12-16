@@ -1155,6 +1155,25 @@ async fn piper_panel_lists_downloads_for_each_source_language(cx: &mut TestAppCo
         assert!(window.try_find("piper-progress").is_none());
     })
     .unwrap();
+    let panel_id = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.read(cx)
+                .speech_panel
+                .as_ref()
+                .map(|panel| panel.entity_id())
+        })
+    };
+    let first = panel_id(cx).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |_, cx| cx.notify());
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(panel_id(cx), Some(first));
+    type_search(handle, &view, "font size", cx);
+    assert_eq!(panel_id(cx), None);
+    type_search(handle, &view, "Piper", cx);
+    assert_ne!(panel_id(cx).unwrap(), first);
     choose_speech_provider(handle, "None", cx);
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find("piper-install").is_none());

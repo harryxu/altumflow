@@ -47,9 +47,17 @@ impl SpeechProviderSettings for PiperSettings {
             .clone();
         cx.new(|cx: &mut Context<Panel>| {
             cx.observe(&downloads, |_, _, cx| cx.notify()).detach();
-            cx.subscribe(&downloads, move |_, _, _: &Installed, cx| changed(cx))
-                .detach();
-            Panel(downloads)
+            cx.subscribe(&downloads, move |panel, _, event: &Installed, cx| {
+                if event.0 == Package::Runtime {
+                    panel.setup = runtime::after_install();
+                }
+                changed(cx)
+            })
+            .detach();
+            Panel {
+                downloads,
+                setup: engine_setup(),
+            }
         })
         .into()
     }
@@ -60,14 +68,14 @@ impl SpeechProviderSettings for PiperSettings {
         ))?;
         if !super::installed(&root) {
             return Err(SpeechError::Configuration(
-                "Install Piper in Speech settings.",
+                "Install, update or repair Piper in Speech settings.",
             ));
         }
         Ok(SpeechSession::new(PiperBackend::new(root)?))
     }
 }
 
-struct Installed;
+struct Installed(Package);
 impl EventEmitter<Installed> for Downloads {}
 
 #[derive(Clone, Copy, PartialEq)]
@@ -138,7 +146,7 @@ impl Downloads {
                     .take()
                     .is_some_and(|t| t.cancel.load(Ordering::Relaxed));
                 match result {
-                    Ok(()) => cx.emit(Installed),
+                    Ok(()) => cx.emit(Installed(package)),
                     Err(error) if !cancelled => state.error = Some(error),
                     _ => {}
                 }
@@ -149,7 +157,16 @@ impl Downloads {
     }
 }
 
-struct Panel(Entity<Downloads>);
+fn engine_setup() -> (String, &'static str) {
+    super::data_dir()
+        .map(|root| runtime::setup(&root))
+        .unwrap_or_default()
+}
+
+struct Panel {
+    downloads: Entity<Downloads>,
+    setup: (String, &'static str),
+}
 
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -157,11 +174,11 @@ impl Render for Panel {
             return Alert::warning("piper-path", "Cannot locate the Piper data folder.")
                 .into_any_element();
         };
-        let downloads = self.0.read(cx);
+        let downloads = self.downloads.read(cx);
         let active = downloads.active.as_ref();
         let muted = cx.theme().muted_foreground;
         let action = |package: Package, id: String, label: &'static str| {
-            let state = self.0.clone();
+            let state = self.downloads.clone();
             let current = active.filter(|t| t.package == package);
             let title = if current.is_some() { "Cancel" } else { label };
             let button = Button::new(id)
@@ -205,21 +222,20 @@ impl Render for Panel {
                 .child(button)
         };
 
-        let installed = super::installed(&root);
         let setup = div()
             .flex()
             .items_center()
             .gap(px(10.))
-            .when(installed, |row| row.child("Installed"))
-            .child(action(
-                Package::Runtime,
-                "piper-install".into(),
-                if installed {
-                    "Reinstall"
-                } else {
-                    "Install Piper"
-                },
-            ));
+            .when(!self.setup.0.is_empty(), |row| {
+                row.child(self.setup.0.clone())
+            })
+            .when(!self.setup.1.is_empty(), |row| {
+                row.child(action(
+                    Package::Runtime,
+                    "piper-install".into(),
+                    self.setup.1,
+                ))
+            });
         #[cfg(not(native_piper))]
         let setup = setup.child(
             Button::new("piper-uv")

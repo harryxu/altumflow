@@ -107,6 +107,8 @@ Altumflow includes Piper in both debug and release builds on Linux and macOS. [W
 3. Under **Voices**, click **Download** beside each source language you want to hear. Click a voice name to open its [model card](https://huggingface.co/rhasspy/piper-voices) and check the license. Each model and configuration uses about 63–77 MB. On Linux x86_64 and macOS arm64, Japanese also downloads a 33 MB archive for the OpenJTalk dictionary. Download Japanese again if upgrading from Python.
 4. In the translation popup, choose the source language and click **Read aloud**. You can disconnect from the network after setup. Piper processes the text locally.
 
+On Linux x86_64 and macOS arm64, opening **Settings > Speech** with Piper selected compares your installed worker with the version bundled in Altumflow's download information. This check works offline. Compatible older workers keep working. Click **Update** to install the recommended version, or **Repair** if files are missing. Updating preserves voices and dictionaries.
+
 Piper offers Lessac for English, Huayan for Chinese, Hi-Fi Captain for Japanese, KSS for Korean, SIWIS for French, and Thorsten for German. **Auto detect** uses the writing system and common words. It can miss short French or German phrases and treats Han characters alone as Chinese. Choose the source language explicitly to override a guess.
 
 Altumflow checks both files against their SHA-256 hashes before installing them under `$XDG_DATA_HOME/altumflow/piper` (default `~/.local/share/altumflow/piper`). The first reading starts a local process. Replaying in the same language reuses the loaded voice. Stopping mid-reading, switching voices, or closing the popup releases the process. Downloaded voices stay on disk.

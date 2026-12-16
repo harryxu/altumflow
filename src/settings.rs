@@ -613,6 +613,11 @@ impl Render for SettingsWindow {
                 .or_else(|| about_matches.then_some(Section::About))
         };
 
+        // Recreate the active provider panel on entry, never on ordinary redraws.
+        if effective_selected != Some(Section::Speech) {
+            self.speech_panel = None;
+        }
+
         let search_header = div()
             .w_full()
             .on_action({

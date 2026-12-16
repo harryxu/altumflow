@@ -271,6 +271,8 @@ dependencies = [
  "rodio",
  "rusqlite",
  "rustix",
+ "semver",
+ "serde",
  "serde-saphyr",
  "serde_json",
  "sha2",

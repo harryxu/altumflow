@@ -69,6 +69,14 @@ fn main() -> io::Result<ExitCode> {
         reply.write_all(b"I")?;
         return Ok(ExitCode::FAILURE);
     }
+    if model == "--version" {
+        writeln!(reply, "{}", env!("CARGO_PKG_VERSION"))?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if model == "--protocol-version" {
+        writeln!(reply, "{}", include_str!("../../protocol-version").trim())?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if model == "--check" {
         return Ok(ExitCode::SUCCESS);
     }

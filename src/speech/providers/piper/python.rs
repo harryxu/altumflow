@@ -27,6 +27,18 @@ pub fn installed(root: &Path) -> bool {
     python(root).is_file() && root.join("runtime/ready").is_file()
 }
 
+pub(super) fn after_install() -> (String, &'static str) {
+    ("Installed".into(), "Reinstall")
+}
+
+pub(super) fn setup(root: &Path) -> (String, &'static str) {
+    if installed(root) {
+        after_install()
+    } else {
+        (String::new(), "Install Piper")
+    }
+}
+
 pub fn install(root: &Path, cancel: &AtomicBool, _: impl FnMut(u64)) -> Result<(), String> {
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let uv = env::var_os("HOME")

@@ -319,10 +319,19 @@ Run `scripts/package-piper-linux.sh` on Linux x86_64 with Rust, ALSA development
 
 Run `scripts/package-piper-macos.sh` on Apple Silicon with the Xcode Command Line Tools, native arm64 Rust, CMake 3.26+, Ninja, curl, tar and zip. The script checks the architecture and code signature of the worker and both dynamic libraries. ONNX Runtime 1.32.0 requires macOS 14 or later.
 
-Each run resolves GitHub’s latest stable releases and downloads fresh archives for Piper, eSpeak NG, OpenJTalk and ONNX Runtime. When the OpenJTalk fork has no release, the script reads its commit from the selected Piper release. For eSpeak NG 1.52, the script exposes the existing clause terminator function through the API Piper expects.
+Both scripts require Python 3.11+ and use [pinned dependencies](../scripts/piper-dependencies.toml). They verify cached or downloaded archives under `target/piper-inputs/` before extraction. If an archive changes under the same revision, investigate the mismatch before changing the pin. For eSpeak NG 1.52, the script exposes the existing clause terminator function through the API Piper expects.
 
-The script checks ONNX Runtime against GitHub’s release digest. For generated source archives, it records the first SHA-256 for each revision under `target/piper-tmp/` and rejects subsequent changes. The ZIP contains `versions.txt` with the selected revisions and hashes.
+Each build checks the worker, its version and its protocol before writing `target/altumflow-piper-<version>-<platform>.zip`. The ZIP includes `versions.txt` with upstream revisions and hashes. Local packaging leaves the application download URLs unchanged.
 
-After the worker passes its self-check, the script writes `target/altumflow-piper-<version>-<digest-prefix>-<platform>.zip` and updates [package.rs](../src/speech/providers/piper/package.rs) for `linux-x86_64` or [package_macos.rs](../src/speech/providers/piper/package_macos.rs) for `macos-arm64`. Build Altumflow after packaging so it uses that archive’s name, size and SHA-256. Publish the exact ZIP and corresponding sources and build instructions under the GitHub release tag listed in the generated file. Commit the generated metadata with the app release.
+#### Release a native worker
+
+See [ADR 0010](adr/0010-piper-worker-releases.md). Enable GitHub Actions pull request creation in the repository's Actions settings for the two automated PRs.
+
+1. The daily dependency workflow runs at 00:17 UTC. It tests proposed pins on both platforms before opening a PR. Run `python3 scripts/piper-dependencies.py update` to refresh them locally. Review changes before merging. This does not release a worker.
+2. Set the version in [the worker manifest](../src/speech/providers/piper/worker/Cargo.toml) and update its Cargo.lock. Change [protocol-version](../src/speech/providers/piper/protocol-version) only for an incompatible protocol change. Commit on the default branch. Manually dispatch **Release Piper worker** to check both packages without publishing.
+3. Push a matching tag, for example `piper-v0.1.0`. The release includes both ZIPs, `manifest.json`, `SHA256SUMS`, and sources with these instructions. The sources archive contains the tagged tree, upstream source tarballs and vendored worker crates. Packaging fetches the prebuilt ONNX Runtime asset identified by the lock file. To build using the bundled crates, configure Cargo's crates.io source replacement to point to the extracted `vendor/` directory.
+4. Review the adoption PR. It updates [Linux](../src/speech/providers/piper/package.rs) and [macOS](../src/speech/providers/piper/package_macos.rs) download metadata after verifying the published files. To reproduce the change, download the manifest and both ZIPs to one directory and run `python3 scripts/piper-release.py adopt <directory>` at the matching worker revision. Never overwrite a published release.
+
+#### Client installation
 
 **Install Piper** checks for the ZIP under `$XDG_DATA_HOME/altumflow/piper` (default `~/.local/share/altumflow/piper`) first. Debug builds also look in the checkout’s `target/` directory. Otherwise the installer fetches the release asset. All paths use the same verification, staged extraction and worker self-check before the atomic switch to `native/`. The previous Python setup lives in `runtime/`. Voice files remain at the top level. Japanese installs only the dictionary files and license from the pinned pyopenjtalk-plus wheel into `openjtalk/` beside the model.

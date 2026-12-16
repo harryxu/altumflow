@@ -1,0 +1,16 @@
+[piper]
+revision = "v1.9.2"
+sha256 = "c79ebd6e00cbe68bb7e9df5154bc800b18445751ddc5af1719094aea064eb15c"
+
+[espeak]
+revision = "1.52.0"
+sha256 = "bb4338102ff3b49a81423da8a1a158b420124b055b60fa76cfb4b18677130a23"
+
+[jtalk]
+revision = "4a1ef70897689d2ee6b8f9be35454a3a4b15b289"
+sha256 = "aede59240df519019d344b0501d50230b566bdb97f795ee4f51b8a0930ed3754"
+
+[ort]
+revision = "v1.32.0"
+linux-x64 = "bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503"
+osx-arm64 = "8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043"

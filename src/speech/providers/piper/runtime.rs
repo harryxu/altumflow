@@ -42,10 +42,139 @@ pub(super) fn command(root: &Path) -> Command {
     Command::new(root.join("native/piper-worker"))
 }
 
-pub fn installed(root: &Path) -> bool {
+#[cfg(target_os = "macos")]
+const PLATFORM: &str = "macos-arm64";
+#[cfg(target_os = "linux")]
+const PLATFORM: &str = "linux-x86_64";
+
+#[cfg(target_os = "macos")]
+const LEGACY_HASH: &str = "9e42bfb25414c038bc44bba09189eec30042abe2b53e1fc670549dda40b99cb5";
+#[cfg(target_os = "linux")]
+const LEGACY_HASH: &str = "74783116bbd47eee3a2fac5cd88efde9ea75ec69537011ea5d79393dcc3ec2ac";
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Installation {
+    version: semver::Version,
+    protocol_version: u32,
+    platform: String,
+    sha256: String,
+}
+
+impl Installation {
+    fn compatible(&self) -> bool {
+        self.protocol_version.to_string() == include_str!("protocol-version").trim()
+    }
+}
+
+enum Local {
+    Missing,
+    Damaged,
+    Present(Installation),
+}
+
+fn local(root: &Path) -> Local {
     let dir = root.join("native");
-    fs::read_to_string(dir.join("ready")).is_ok_and(|s| s == SHA256)
-        && REQUIRED_FILES.iter().all(|file| dir.join(file).is_file())
+    if !dir.exists() {
+        return Local::Missing;
+    }
+    if !REQUIRED_FILES.iter().all(|file| {
+        dir.join(file).metadata().is_ok_and(|meta| {
+            meta.is_file()
+                && meta.len() > 0
+                && (*file != "piper-worker" || meta.permissions().mode() & 0o111 != 0)
+        })
+    }) {
+        return Local::Damaged;
+    }
+    let record = dir.join("installed.json");
+    if !record.exists()
+        && fs::read_to_string(dir.join("ready")).as_deref().ok() == Some(LEGACY_HASH)
+    {
+        return Local::Present(Installation {
+            version: "0.1.0-legacy".parse().unwrap(),
+            protocol_version: 1,
+            platform: PLATFORM.into(),
+            sha256: LEGACY_HASH.into(),
+        });
+    }
+    match fs::read(record)
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Installation>(&data).ok())
+    {
+        Some(record)
+            if record.platform == PLATFORM
+                && record.sha256.len() == 64
+                && record.sha256.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            Local::Present(record)
+        }
+        _ => Local::Damaged,
+    }
+}
+
+pub fn installed(root: &Path) -> bool {
+    matches!(local(root), Local::Present(record) if record.compatible())
+}
+
+pub(super) fn after_install() -> (String, &'static str) {
+    (format!("Version {VERSION} · Installed"), "Reinstall")
+}
+
+pub(super) fn setup(root: &Path) -> (String, &'static str) {
+    describe(local(root), VERSION)
+}
+
+fn describe(local: Local, recommended: &str) -> (String, &'static str) {
+    match local {
+        Local::Missing => (String::new(), "Install Piper"),
+        Local::Damaged => ("Installation damaged".into(), "Repair"),
+        Local::Present(record) => {
+            let version = &record.version;
+            let status = if !record.compatible() {
+                "Update required"
+            } else {
+                use std::cmp::Ordering;
+                match version.cmp_precedence(&recommended.parse().unwrap()) {
+                    Ordering::Less => "Update available",
+                    Ordering::Equal => {
+                        return (format!("Version {version} · Installed"), "Reinstall");
+                    }
+                    Ordering::Greater => return (format!("Version {version} · Installed"), ""),
+                }
+            };
+            (format!("{status} · {version} → {recommended}"), "Update")
+        }
+    }
+}
+
+fn verify_worker(worker: &Path) -> Result<Installation, String> {
+    let record = Installation {
+        version: VERSION.parse().map_err(|_| "Invalid worker version.")?,
+        protocol_version: PROTOCOL,
+        platform: PLATFORM.into(),
+        sha256: SHA256.into(),
+    };
+    if !record.compatible() {
+        return Err("Unsupported Piper protocol.".into());
+    }
+    // The original pinned archives predate the version commands.
+    if SHA256 != LEGACY_HASH {
+        for (flag, expected) in [
+            ("--version", VERSION.to_owned()),
+            ("--protocol-version", PROTOCOL.to_string()),
+        ] {
+            let output = Command::new(worker)
+                .arg(flag)
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !output.status.success()
+                || String::from_utf8_lossy(&output.stdout).trim() != expected
+            {
+                return Err(format!("Piper worker {flag} does not match the release."));
+            }
+        }
+    }
+    Ok(record)
 }
 
 fn publish(staged: &Path, dest: &Path, cancel: &AtomicBool) -> Result<(), String> {
@@ -93,12 +222,17 @@ pub fn install(root: &Path, cancel: &AtomicBool, progress: impl FnMut(u64)) -> R
     let worker = dir.join("piper-worker");
     fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     run(
-        Command::new(worker).arg("--check"),
+        Command::new(&worker).arg("--check"),
         cancel,
         || {},
         "The Piper engine cannot run on this system.",
     )?;
-    fs::write(dir.join("ready"), SHA256).map_err(|e| e.to_string())?;
+    let record = verify_worker(&worker)?;
+    fs::write(
+        dir.join("installed.json"),
+        serde_json::to_vec(&record).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
     publish(&dir, &root.join("native"), cancel)
 }
 
@@ -142,16 +276,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn update_recommendations_are_separate_from_playback_compatibility() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("native");
+        assert_eq!(setup(root.path()).1, "Install Piper");
+        for name in REQUIRED_FILES {
+            let path = dir.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "test").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::write(dir.join("ready"), LEGACY_HASH).unwrap();
+        assert!(installed(root.path()));
+        assert_eq!(describe(local(root.path()), "0.1.0").1, "Update");
+        let record = dir.join("installed.json");
+        for (version, protocol, playable, status, action) in [
+            ("0.9.0", 1, true, "Update available", "Update"),
+            ("0.10.0", 1, true, "Installed", "Reinstall"),
+            ("0.11.0", 1, true, "Installed", ""),
+            ("0.9.0", 0, false, "Update required", "Update"),
+        ] {
+            let info = serde_json::json!({
+                "version": version, "protocol_version": protocol,
+                "platform": PLATFORM, "sha256": "a".repeat(64)
+            });
+            fs::write(&record, info.to_string()).unwrap();
+            assert_eq!(installed(root.path()), playable);
+            let (label, button) = describe(local(root.path()), "0.10.0");
+            assert!(label.contains(version) && label.contains(status));
+            assert_eq!(button, action);
+        }
+        fs::write(&record, "invalid").unwrap();
+        assert!(!installed(root.path()));
+        assert_eq!(setup(root.path()).1, "Repair");
+    }
+
+    #[test]
     fn failed_or_cancelled_reinstall_keeps_the_previous_engine() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("native");
         fs::create_dir(&dir).unwrap();
-        fs::write(dir.join("ready"), SHA256).unwrap();
+        fs::write(dir.join("ready"), LEGACY_HASH).unwrap();
         for name in REQUIRED_FILES {
             assert!(!installed(root.path()), "missing {name}");
             let path = dir.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, "old").unwrap();
+            fs::write(&path, "old").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         }
         assert!(installed(root.path()));
         fs::write(root.path().join(ARCHIVE), "truncated").unwrap();
