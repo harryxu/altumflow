@@ -80,6 +80,27 @@ Select **Bing Translator** in the Settings sidebar and turn on **Enable Bing Tra
 
 The source field and each completed translation have a Copy button below their text.
 
+### Read aloud
+
+On macOS, **macOS Speech** is enabled by default. In **Settings > Speech**, choose **Slow**, **Normal**, or **Fast**. Select **None** in the provider menu to turn speech off. Type a word or sentence in the source field and click the speaker beside Copy. You can listen before pressing Enter. Click **Stop** to interrupt playback.
+
+macOS Speech uses `AVSpeechSynthesizer` locally. Choose a source language to override automatic detection, especially for short words and characters shared by Chinese and Japanese. If a voice is missing, [add it in macOS Accessibility settings](https://support.apple.com/guide/mac-help/mchlp2290/mac). Closing the popup releases its speech session.
+
+#### Piper on Linux and macOS
+
+Altumflow includes Piper in both debug and release builds on Linux and macOS. [Windows support](docs/speech.md#piper-platform-support) would require changes to how Altumflow communicates with Piper.
+
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and `curl`. Linux also needs the PortAudio shared library (`portaudio` on Arch Linux or `libportaudio2` on Debian).
+2. Open **Settings > Speech**, select **Piper**, and click **Install Piper**. Altumflow uses uv to create a separate Python 3.11 environment and install [Piper](https://github.com/OHF-Voice/piper1-gpl), Japanese pronunciation support, and sounddevice. On Apple silicon, this environment takes about 500 MB of disk space before you add voices.
+3. Under **Voices**, click **Download** beside each source language you want to hear. Click a voice name to open its [model card](https://huggingface.co/rhasspy/piper-voices) and check the license. Each download includes a model and its configuration, about 63–77 MB in total.
+4. In the translation popup, choose the source language and click **Read aloud**. You can disconnect from the network after setup. Piper processes the text locally.
+
+Piper offers Lessac for English, Huayan for Chinese, Hi-Fi Captain for Japanese, KSS for Korean, SIWIS for French, and Thorsten for German. **Auto detect** uses the writing system and common words. It can miss short French or German phrases and treats Han characters alone as Chinese. Choose the source language explicitly to override a guess.
+
+Altumflow checks both files against their SHA-256 hashes before installing them under `$XDG_DATA_HOME/altumflow/piper` (default `~/.local/share/altumflow/piper`). The first reading starts a local process. Replaying in the same language reuses the loaded voice. Stopping mid-reading, switching voices, or closing the popup releases the process. Downloaded voices stay on disk.
+
+Debug builds also include silent mock providers. See [Adding a speech provider](docs/speech.md) for a step-by-step tutorial.
+
 Set `ALTUMFLOW_TRACE=1` when starting Altumflow to log the time from handling a trigger to starting the popup render. This is a local diagnostic that precedes compositor presentation.
 
 The desktop validation criteria are in [ADR 0003](docs/adr/0003-show-the-popup-before-cloud-translation-completes.md).

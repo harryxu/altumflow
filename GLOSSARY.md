@@ -33,3 +33,9 @@ A service or data source that provides a translation for the **source text**.
 
 **Translation workflow**  
 The platform-independent progression from receiving or editing **source text** and choosing languages, to dispatching requests across **translation providers** and resolving the current **translated text** or errors.
+
+**Speech provider**
+The service the user chooses to read the current **source text** aloud.
+
+**Speech session**
+The period during which one **translation popup** reuses a **speech provider** for repeated readings. It starts on first use and ends when the popup closes, the speech configuration changes, or playback fails.

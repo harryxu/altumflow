@@ -1134,3 +1134,260 @@ async fn font_size_slider_adjusts_between_16_and_32_and_persists(cx: &mut TestAp
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+pub(crate) fn choose_speech_provider(handle: AnyWindowHandle, label: &str, cx: &mut TestAppContext) {
+    use altumflow::speech::settings::SpeechSettings;
+    let providers = SpeechPreferences::load(ConfigFile::default(), &serde_json::Value::Null)
+        .providers();
+    let index = |name: &str| {
+        std::iter::once("None")
+            .chain(providers.iter().map(|p| p.name))
+            .position(|choice| choice == name)
+            .unwrap()
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let current = index(window.find("speech-providers").value().unwrap());
+        let target = index(label);
+        window.click("speech-providers", cx);
+        for _ in 0..current.abs_diff(target) {
+            window.press(if current < target { "down" } else { "up" }, cx);
+        }
+        window.press("enter", cx);
+    })
+    .unwrap();
+    // Select defers its confirmation until the list update has finished.
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("speech-providers").value(), Some(label));
+    })
+    .unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+async fn macos_speech_saves_the_rate_and_invalidates_the_session(cx: &mut TestAppContext) {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-macos-speech-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+    let (handle, view, settings) =
+        open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
+    type_search(handle, &view, "macOS Speech", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("speech-providers").value(), Some("macOS Speech"));
+        assert_eq!(window.find("macos-speech-rate-0.75").label(), Some("Slow"));
+        assert_eq!(window.find("macos-speech-rate-1").label(), Some("Normal"));
+        assert_eq!(window.find("macos-speech-rate-1.25").label(), Some("Fast"));
+        window.click("macos-speech-open-settings", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent")
+    );
+    choose_speech_provider(handle, "None", cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("macos-speech-rate-1").is_none());
+    })
+    .unwrap();
+    choose_speech_provider(handle, "macOS Speech", cx);
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(window.find("macos-speech-rate-1").checked(), Some(true));
+    })
+    .unwrap();
+    let changed = Rc::new(Cell::new(false));
+    view.update(cx, |_, cx| {
+        let changed = changed.clone();
+        cx.subscribe(&settings, move |_, _, _: &SpeechChanged, _| {
+            changed.set(true)
+        })
+        .detach();
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.click("macos-speech-rate-0.75", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(changed.get());
+    let saved = config.load();
+    assert_eq!(saved["speech"]["provider"], "macos-speech");
+    assert_eq!(saved["speech"]["macos-speech"]["rate"], 0.75);
+    let (restored, view, _) =
+        open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
+    type_search(restored, &view, "speech", cx);
+    cx.update_window(restored, |_, window, _| {
+        assert_eq!(window.find("macos-speech-rate-0.75").checked(), Some(true));
+    })
+    .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+async fn speech_persists_the_selected_provider_and_its_own_settings(cx: &mut TestAppContext) {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("altumflow-speech-{unique}"));
+    let config = ConfigFile::with_directory(dir.clone());
+    let (handle, view, settings) =
+        open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
+    type_search(handle, &view, "speech", cx);
+    choose_speech_provider(handle, "Mock local model", cx);
+    cx.update_window(handle, |_, window, cx| {
+        assert!(settings.read(cx).open_speech_session(cx).is_err());
+        window.click("mock-model-toggle", cx);
+        assert!(settings.read(cx).open_speech_session(cx).is_ok());
+    })
+    .unwrap();
+    choose_speech_provider(handle, "Mock local API", cx);
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find("mock-model-toggle").is_none());
+        assert!(settings.read(cx).open_speech_session(cx).is_err());
+        window.click("mock-endpoint", cx);
+        window.input("http://localhost:8080", cx);
+        window.click("mock-api-save", cx);
+        assert!(settings.read(cx).open_speech_session(cx).is_ok());
+    })
+    .unwrap();
+
+    let saved = config.load();
+    assert_eq!(saved["speech"]["provider"], "mock-api");
+    assert_eq!(saved["speech"]["mock-model"]["downloaded"], true);
+    assert_eq!(
+        saved["speech"]["mock-api"]["endpoint"],
+        "http://localhost:8080"
+    );
+    cx.update(|cx| {
+        let restored = cx.new(|cx| AppSettings::with_config(config.clone(), cx));
+        assert!(restored.read(cx).open_speech_session(cx).is_ok());
+    });
+    choose_speech_provider(handle, "Mock local model", cx);
+    assert!(cx.update(|cx| settings.read(cx).open_speech_session(cx).is_ok()));
+    choose_speech_provider(handle, "None", cx);
+    assert!(cx.update(|cx| settings.read(cx).open_speech_session(cx).is_err()));
+    assert!(config.load()["speech"]["provider"].is_null());
+    cx.update(|cx| {
+        let restored = cx.new(|cx| AppSettings::with_config(config.clone(), cx));
+        assert!(restored.read(cx).open_speech_session(cx).is_err());
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+async fn speech_link_clears_an_unrelated_search_in_the_existing_window(cx: &mut TestAppContext) {
+    let (settings, open) = cx.update(|cx| {
+        gpui::init(cx);
+        bind_keys(cx);
+        let settings = cx.new(|cx| AppSettings::with_config(ConfigFile::default(), cx));
+        let open = AppSettings::open(settings.clone(), cx);
+        (settings, open)
+    });
+    assert!(open.await);
+    let handle = cx.windows()[0];
+    let view = cx
+        .update_window(handle, |_, window, cx| {
+            gpui::base::Root::read(window, cx)
+                .view()
+                .clone()
+                .downcast::<SettingsWindow>()
+                .ok()
+                .unwrap()
+        })
+        .unwrap();
+    type_search(handle, &view, "font", cx);
+    let open = cx.update(|cx| AppSettings::open_speech(settings.clone(), cx));
+    assert!(open.await);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let view = view.read(cx);
+        assert!(view.search_input.read(cx).value().is_empty());
+        assert!(view.selected == Section::Speech);
+        assert!(window.try_find("open-config-directory").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+async fn piper_panel_lists_downloads_for_each_source_language(cx: &mut TestAppContext) {
+    let (handle, view, _) = open_settings(cx).await;
+    type_search(handle, &view, "Piper", cx);
+    choose_speech_provider(handle, "Piper", cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("piper-install").is_some());
+        for voice in altumflow::speech::piper::VOICES {
+            assert!(
+                window
+                    .try_find(format!("piper-download-{}", voice.id))
+                    .is_some()
+            );
+            assert!(
+                window
+                    .try_find(format!("piper-card-{}", voice.id))
+                    .is_some()
+            );
+        }
+        assert!(window.try_find("piper-progress").is_none());
+    })
+    .unwrap();
+    choose_speech_provider(handle, "None", cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("piper-install").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+async fn edge_speech_restores_rates_and_each_language_voice(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = ConfigFile::with_directory(dir.path().to_owned());
+    let (handle, view, settings) =
+        open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
+    type_search(handle, &view, "Edge TTS", cx);
+    choose_speech_provider(handle, "Microsoft Edge TTS", cx);
+    let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+    view.update(cx, |_, cx| {
+        let changes = changes.clone();
+        cx.subscribe(&settings, move |_, _, _: &SpeechChanged, _| {
+            changes.set(changes.get() + 1);
+        })
+        .detach();
+    });
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find("edge-refresh").is_some());
+        for language in altumflow::Language::ALL {
+            let id = format!("edge-voice-{}", language.name());
+            assert!(window.try_find(id).is_some());
+        }
+        assert_eq!(window.find("edge-rate-1").checked(), Some(true));
+        assert_eq!(window.find("edge-voice-English").value(), Some("Jenny (en-US)"));
+        window.click("edge-rate-1.25", cx);
+        window.click("edge-voice-English", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(changes.get(), 2);
+    let saved = config.load();
+    assert_eq!(saved["speech"]["provider"], "edge-tts");
+    assert_eq!(saved["speech"]["edge-tts"]["rate"], 1.25);
+    assert_eq!(saved["speech"]["edge-tts"]["voices"]["English"], "en-US-GuyNeural");
+    let (restored, view, _) =
+        open_settings_with(|cx| AppSettings::with_config(config.clone(), cx), cx).await;
+    type_search(restored, &view, "Speech", cx);
+    cx.update_window(restored, |_, window, _| {
+        assert_eq!(window.find("edge-rate-1.25").checked(), Some(true));
+        assert_eq!(window.find("edge-voice-English").value(), Some("Guy (en-US)"));
+        assert_eq!(window.find("edge-voice-Chinese").value(), Some("Xiaoxiao (zh-CN)"));
+    })
+    .unwrap();
+}

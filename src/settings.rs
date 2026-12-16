@@ -8,6 +8,7 @@ mod macos_dictionary;
 #[cfg(target_os = "macos")]
 mod macos_translation;
 pub(crate) mod preferences;
+mod speech;
 
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -42,6 +43,8 @@ use crate::{
 pub use general::ThemePreference;
 use general::GeneralSettings;
 use preferences::ConfigFile;
+pub(crate) use speech::SpeechChanged;
+use speech::SpeechPreferences;
 
 const SETTINGS_ID: &str = "io.github.harryxu.Altumflow.Settings";
 
@@ -115,6 +118,7 @@ pub(crate) trait ProviderPanel {
 pub struct AppSettings {
     config: ConfigFile,
     general: Entity<GeneralSettings>,
+    speech: SpeechPreferences,
     providers: Vec<Rc<dyn ProviderSettings>>,
     expanded_providers: HashMap<ProviderId, bool>,
     popup_pinned: bool,
@@ -192,6 +196,7 @@ impl AppSettings {
             general: cx.new(|cx| {
                 GeneralSettings::load(config.clone(), shortcut_host, autostart_host, cx)
             }),
+            speech: SpeechPreferences::load(config.clone(), &saved),
             config,
             providers,
             expanded_providers,
@@ -381,6 +386,10 @@ impl AppSettings {
         Self::open_section(settings, Section::Provider(provider), cx)
     }
 
+    pub fn open_speech(settings: Entity<Self>, cx: &mut App) -> Task<bool> {
+        Self::open_section(settings, Section::Speech, cx)
+    }
+
     fn open_section(settings: Entity<Self>, section: Section, cx: &mut App) -> Task<bool> {
         let state = settings.read(cx).window.clone();
         if state.opening.get() {
@@ -388,9 +397,13 @@ impl AppSettings {
         }
         if let Some(handle) = state.handle.get()
             && handle
-                .update(cx, |view, window, cx| {
+                .update(cx, |_, window, cx| {
+                    let view = gpui::base::Root::read(window, cx).view().clone();
                     if let Ok(settings_window) = view.downcast::<SettingsWindow>() {
                         settings_window.update(cx, |settings_window, cx| {
+                            settings_window
+                                .search_input
+                                .update(cx, |input, cx| input.clean(window, cx));
                             settings_window.select(section, cx);
                         });
                     }
@@ -472,6 +485,8 @@ impl AppSettings {
                     focus_handle.focus(window, cx);
                     SettingsWindow {
                         selected: initial_section,
+                        speech_select: None,
+                        speech_panel: None,
                         search_input,
                         focus_handle,
                         settings: settings_entity,
@@ -488,6 +503,7 @@ impl AppSettings {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     General,
+    Speech,
     Provider(ProviderId),
 }
 
@@ -495,6 +511,7 @@ impl Section {
     fn page_id(self) -> String {
         match self {
             Self::General => "settings-page-general".to_owned(),
+            Self::Speech => "settings-page-speech".to_owned(),
             Self::Provider(id) => format!("settings-page-{}", id.as_str()),
         }
     }
@@ -502,6 +519,8 @@ impl Section {
 
 pub(crate) struct SettingsWindow {
     selected: Section,
+    speech_select: Option<Entity<speech::ProviderSelect>>,
+    speech_panel: Option<gpui::AnyView>,
     search_input: Entity<InputState>,
     focus_handle: FocusHandle,
     settings: Entity<AppSettings>,
@@ -534,9 +553,10 @@ impl SettingsWindow {
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.search_input.read(cx).value().to_string();
         let general_matches = GeneralSettings::has_match(&query);
+        let speech_matches = self.settings.read(cx).speech.has_match(&query);
         let matching_providers: Vec<ProviderId> = self
             .settings
             .read(cx)
@@ -550,12 +570,15 @@ impl Render for SettingsWindow {
 
         let selected_visible = match self.selected {
             Section::General => general_matches,
+            Section::Speech => speech_matches,
             Section::Provider(id) => matching_providers.contains(&id),
         };
         let effective_selected = if selected_visible {
             Some(self.selected)
         } else if general_matches {
             Some(Section::General)
+        } else if speech_matches {
+            Some(Section::Speech)
         } else {
             matching_providers.first().copied().map(Section::Provider)
         };
@@ -589,6 +612,15 @@ impl Render for SettingsWindow {
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.select(Section::General, cx);
                     })),
+            );
+        }
+        if speech_matches {
+            sidebar_menu = sidebar_menu.child(
+                SidebarMenuItem::new("Speech")
+                    .id("speech")
+                    .icon(Icon::new(gpui::assets::IconName::Volume2))
+                    .active(effective_selected == Some(Section::Speech))
+                    .on_click(cx.listener(|view, _, _, cx| view.select(Section::Speech, cx))),
             );
         }
         if !matching_providers.is_empty() {
@@ -646,6 +678,7 @@ impl Render for SettingsWindow {
                         .child(heading("General"))
                         .child(GeneralSettings::render_config_button(&self.general))
                         .into_any_element(),
+                    Section::Speech => heading("Speech").into_any_element(),
                     Section::Provider(id) => match self.find_provider(id) {
                         Some((entry, _)) => {
                             let provider = entry.provider();
@@ -659,6 +692,7 @@ impl Render for SettingsWindow {
                     Section::General => {
                         GeneralSettings::render_panel(&self.general, &query, cx).into_any_element()
                     }
+                    Section::Speech => self.render_speech(window, cx),
                     Section::Provider(id) => match self.find_provider(id) {
                         Some((_, panel)) => panel.render(&query, cx),
                         None => div().into_any_element(),
@@ -812,3 +846,5 @@ fn heading(label: &'static str) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::choose_speech_provider;

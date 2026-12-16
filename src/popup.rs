@@ -1,6 +1,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Instant};
 
 mod reorder;
+mod speech;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -24,7 +25,7 @@ use gpui::{
 
 use crate::{
     desktop::{APP_ID, PopupHost},
-    settings::{AppSettings, ProviderChanged},
+    settings::{AppSettings, ProviderChanged, SpeechChanged},
     translation::{
         Language, MAX_SOURCE_BYTES, ProviderId, overflow_removal_range,
         workflow::{TranslationRequest, TranslationStatus, TranslationWorkflow},
@@ -33,6 +34,7 @@ use crate::{
 };
 
 use reorder::ProviderDragState;
+use speech::SpeechState;
 
 actions!(
     popup,
@@ -109,6 +111,7 @@ type LanguageSelect = SelectState<SearchableVec<SelectOption<Option<Language>>>>
 
 pub struct Popup {
     source: Entity<TextareaState>,
+    speech: SpeechState,
     workflow: TranslationWorkflow,
     session: Rc<RefCell<PopupSession>>,
     settings: Entity<AppSettings>,
@@ -251,6 +254,11 @@ impl Popup {
                         },
                     )
                     .detach();
+                    cx.subscribe(&settings, |popup: &mut Self, _, _: &SpeechChanged, cx| {
+                        popup.speech.reset();
+                        cx.notify();
+                    })
+                    .detach();
                     cx.observe(&settings, |_, _, cx| cx.notify()).detach();
                     AppSettings::observe_font_size(&settings, cx);
                     let session_for_bounds = session.clone();
@@ -312,6 +320,7 @@ impl Popup {
                     }
                     let mut popup = Self {
                         source: input,
+                        speech: SpeechState::new(window, cx),
                         workflow: TranslationWorkflow::new(initial_source, initial_target),
                         session,
                         settings,
@@ -414,6 +423,7 @@ impl Popup {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.stop_speech();
         self.first_render = Some(started);
         let expanded = self.active_expanded_providers(cx);
         let (text, requests) = self
@@ -432,6 +442,7 @@ impl Popup {
     }
 
     fn source_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_speech();
         let input = self.source.read(cx);
         let text = input.value();
         if !input.is_composing()
@@ -602,6 +613,9 @@ impl Popup {
                 } else {
                     return;
                 };
+                if popup.workflow.source_language() != next_source {
+                    popup.stop_speech();
+                }
                 let expanded = popup.active_expanded_providers(cx);
                 let (changed, requests) =
                     popup
@@ -634,6 +648,7 @@ impl Popup {
         else {
             return;
         };
+        self.stop_speech();
         {
             let mut session = self.session.borrow_mut();
             session.source = new_source;

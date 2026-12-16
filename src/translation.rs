@@ -16,6 +16,8 @@ pub(crate) mod macos_dictionary;
 pub(crate) mod macos_translation;
 pub mod workflow;
 
+pub use altumflow::Language;
+
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
 
 /// Returns the UTF-8-safe prefix of `pasted` that fits within `max_bytes`
@@ -49,38 +51,6 @@ pub fn overflow_removal_range(
     };
     let start = text.floor_char_boundary(end - overflow);
     Some(start..end)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Language {
-    English,
-    Chinese,
-    Japanese,
-    Korean,
-    French,
-    German,
-}
-
-impl Language {
-    pub const ALL: [Self; 6] = [
-        Self::English,
-        Self::Chinese,
-        Self::Japanese,
-        Self::Korean,
-        Self::French,
-        Self::German,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::English => "English",
-            Self::Chinese => "Chinese",
-            Self::Japanese => "Japanese",
-            Self::Korean => "Korean",
-            Self::French => "French",
-            Self::German => "German",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -19,7 +19,10 @@ use crate::{
     translation::{ProviderId, TranslationProvider},
 };
 
-icon_assets!(ExtraIcons, [ArrowLeftRight, Earth, GripVertical, Pin]);
+icon_assets!(
+    ExtraIcons,
+    [ArrowLeftRight, Earth, GripVertical, Pin, Square, Volume2]
+);
 
 /// Application asset source bundling component defaults and the extra
 /// Lucide icons instead of embedding the entire Lucide catalog (`AllAssets`).
@@ -155,6 +158,8 @@ mod tests {
             AssetIconName::Earth.path(),
             AssetIconName::GripVertical.path(),
             AssetIconName::Pin.path(),
+            AssetIconName::Square.path(),
+            AssetIconName::Volume2.path(),
             IconName::Search.path(),
             IconName::Settings.path(),
             IconName::Globe.path(),

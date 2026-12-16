@@ -400,21 +400,29 @@ impl Popup {
                     .capture_error()
                     .map(|error| Alert::error("capture-error", error.to_owned())),
             )
-            .child(if source_text.is_empty() {
-                Button::new("copy-source")
-                    .icon(IconName::Copy)
-                    .ghost()
-                    .xsmall()
-                    .accessibility_label("Copy source")
-                    .disabled(true)
-                    .into_any_element()
-            } else {
-                Clipboard::new(("copy-source", self.workflow.source_revision()))
-                    .accessibility_label("Copy source")
-                    .tooltip("Copy source")
-                    .value(source_text)
-                    .into_any_element()
-            });
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(self.speech_button(&source_text, cx))
+                    .child(if source_text.is_empty() {
+                        Button::new("copy-source")
+                            .icon(IconName::Copy)
+                            .ghost()
+                            .xsmall()
+                            .accessibility_label("Copy source")
+                            .disabled(true)
+                            .into_any_element()
+                    } else {
+                        Clipboard::new(("copy-source", self.workflow.source_revision()))
+                            .accessibility_label("Copy source")
+                            .tooltip("Copy source")
+                            .value(source_text)
+                            .into_any_element()
+                    }),
+            )
+            .children(self.speech_error(cx));
         div().flex_shrink_0().px(px(10.)).pt(px(8.)).child(card)
     }
 

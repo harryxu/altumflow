@@ -2,6 +2,7 @@ use std::{env, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=src/translation/macos_translation.swift");
+    println!("cargo:rerun-if-changed=src/speech/macos.swift");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
@@ -36,14 +37,14 @@ fn main() {
     let module_cache = out_dir.join("swift-module-cache");
     std::fs::create_dir_all(&module_cache).expect("failed to create Swift module cache directory");
 
-    let lib_path = out_dir.join("libmacos_translation_bridge.a");
+    let lib_path = out_dir.join("libmacos_bridge.a");
     let mut cmd = Command::new("swiftc");
     cmd.args([
         "-emit-library",
         "-static",
         "-parse-as-library",
         "-module-name",
-        "MacosTranslationBridge",
+        "MacosBridge",
         "-target",
         &target_triple,
         "-sdk",
@@ -55,6 +56,7 @@ fn main() {
         "-o",
         lib_path.to_str().expect("library path is not UTF-8"),
         "src/translation/macos_translation.swift",
+        "src/speech/macos.swift",
     ]);
     if env::var("PROFILE").as_deref() == Ok("release") {
         cmd.arg("-O");
@@ -62,17 +64,18 @@ fn main() {
 
     let status = cmd
         .status()
-        .expect("failed to invoke swiftc to compile macOS Translation bridge");
+        .expect("failed to invoke swiftc to compile macOS bridge");
     assert!(
         status.success(),
-        "swiftc failed while compiling src/translation/macos_translation.swift"
+        "swiftc failed to compile the macOS bridge"
     );
 
     println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-search=native={sdk_path}/usr/lib/swift");
-    println!("cargo:rustc-link-lib=static=macos_translation_bridge");
+    println!("cargo:rustc-link-lib=static=macos_bridge");
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=NaturalLanguage");
+    println!("cargo:rustc-link-lib=framework=AVFAudio");
     println!("cargo:rustc-link-arg=-Wl,-weak_framework,Translation");
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 }
