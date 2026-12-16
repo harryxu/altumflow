@@ -88,6 +88,8 @@ macOS Speech uses `AVSpeechSynthesizer` locally. Choose a source language to ove
 
 #### Piper on Linux and macOS
 
+Altumflow includes Piper in both debug and release builds on Linux and macOS. [Windows support](docs/speech.md#piper-platform-support) would require changes to how Altumflow communicates with Piper.
+
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and `curl`. Linux also needs the PortAudio shared library (`portaudio` on Arch Linux or `libportaudio2` on Debian).
 2. Open **Settings > Speech**, select **Piper**, and click **Install Piper**. Altumflow uses uv to create a separate Python 3.11 environment and install [Piper](https://github.com/OHF-Voice/piper1-gpl), Japanese pronunciation support, and sounddevice. On Apple silicon, this environment takes about 500 MB of disk space before you add voices.
 3. Under **Voices**, click **Download** beside each source language you want to hear. Click a voice name to open its [model card](https://huggingface.co/rhasspy/piper-voices) and check the license. Each download includes a model and its configuration, about 63–77 MB in total.

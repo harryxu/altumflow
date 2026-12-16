@@ -294,3 +294,9 @@ For a real engine, count live models in the worker and try these actions with on
 | Reopen the popup, play once, wait for playback to finish, then close it. | The idle model also leaves memory. Downloaded files stay on disk. |
 
 If the count stays above zero, look for a reference in application settings, a global cache, or a detached task. Dropping the backend should signal the worker to exit without blocking the UI thread.
+
+### Piper platform support
+
+Altumflow registers Piper on both Linux and macOS. In [`src/speech.rs`](../src/speech.rs), `#[cfg(target_os = "macos")]` applies only to `pub mod macos;`. The [provider list](../src/settings/speech.rs) also includes Piper on both platforms.
+
+The [Piper backend](../src/speech/piper.rs) uses `std::os::unix::net::UnixStream::pair()` to send text to the [Python worker](../src/speech/piper/worker.py) and receive playback updates. To port this backend to Windows, replace that Unix-specific connection with a Windows-compatible channel. Keep cancellation responsive while the worker loads a model or synthesizes audio.
