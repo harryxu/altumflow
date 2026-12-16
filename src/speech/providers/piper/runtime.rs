@@ -11,7 +11,23 @@ use zip::ZipArchive;
 
 use super::voices::{download_file, run, verify};
 
+#[cfg(target_os = "linux")]
 include!("package.rs");
+#[cfg(target_os = "macos")]
+include!("package_macos.rs");
+
+const REQUIRED_FILES: &[&str] = &[
+    "piper-worker",
+    "espeak-ng-data/phondata",
+    #[cfg(target_os = "linux")]
+    "lib/libpiper.so",
+    #[cfg(target_os = "linux")]
+    "lib/libonnxruntime.so.1",
+    #[cfg(target_os = "macos")]
+    "lib/libpiper.dylib",
+    #[cfg(target_os = "macos")]
+    "lib/libonnxruntime.1.dylib",
+];
 
 pub(super) const BYTES: Option<u64> = Some(SIZE);
 pub(super) const INSTRUCTIONS: &str = "Piper reads text locally. Install the native engine, then download a voice. Japanese includes an OpenJTalk dictionary.";
@@ -29,14 +45,7 @@ pub(super) fn command(root: &Path) -> Command {
 pub fn installed(root: &Path) -> bool {
     let dir = root.join("native");
     fs::read_to_string(dir.join("ready")).is_ok_and(|s| s == SHA256)
-        && [
-            "piper-worker",
-            "lib/libpiper.so",
-            "lib/libonnxruntime.so.1",
-            "espeak-ng-data/phondata",
-        ]
-        .iter()
-        .all(|file| dir.join(file).is_file())
+        && REQUIRED_FILES.iter().all(|file| dir.join(file).is_file())
 }
 
 fn publish(staged: &Path, dest: &Path, cancel: &AtomicBool) -> Result<(), String> {
@@ -138,13 +147,8 @@ mod tests {
         let dir = root.path().join("native");
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("ready"), SHA256).unwrap();
-        assert!(!installed(root.path()));
-        for name in [
-            "piper-worker",
-            "lib/libpiper.so",
-            "lib/libonnxruntime.so.1",
-            "espeak-ng-data/phondata",
-        ] {
+        for name in REQUIRED_FILES {
+            assert!(!installed(root.path()), "missing {name}");
             let path = dir.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "old").unwrap();

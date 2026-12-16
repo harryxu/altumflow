@@ -1,7 +1,7 @@
 //! A local Piper process lives only as long as the popup's speech session.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(native_piper)]
 mod runtime;
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(native_piper))]
 #[path = "python.rs"]
 mod runtime;
 pub use runtime::installed;

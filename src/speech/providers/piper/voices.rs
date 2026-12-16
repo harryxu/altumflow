@@ -107,7 +107,7 @@ impl Voice {
     }
 
     pub fn download_size(self) -> u64 {
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(native_piper)]
         if self.language == Language::Japanese {
             return self.bytes + super::runtime::DICTIONARY_BYTES;
         }
@@ -115,7 +115,7 @@ impl Voice {
     }
 
     pub fn installed(self, root: &Path) -> bool {
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(native_piper)]
         if self.language == Language::Japanese && !super::runtime::dictionary_installed(root) {
             return false;
         }
@@ -162,7 +162,7 @@ impl Voice {
                 }
             })?;
         }
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(native_piper)]
         if self.language == Language::Japanese {
             super::runtime::install_dictionary(root, staging.path(), cancel, |n| {
                 progress(self.bytes + n)

@@ -220,7 +220,7 @@ impl Render for Panel {
                     "Install Piper"
                 },
             ));
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        #[cfg(not(native_piper))]
         let setup = setup.child(
             Button::new("piper-uv")
                 .link()

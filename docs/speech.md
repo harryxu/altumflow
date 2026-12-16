@@ -311,16 +311,18 @@ If the count stays above zero, look for a reference in application settings, a g
 
 The [registry](../src/speech/providers/mod.rs) includes Piper on Linux and macOS in both debug and release builds. The macOS guard applies to the native speech provider.
 
-The [Piper backend](../src/speech/providers/piper/mod.rs) uses a Unix socket pair to send one JSON line per reading and receive progress and completion bytes. Linux x86_64 starts the [Rust worker](../src/speech/providers/piper/worker/src/main.rs). Other supported targets use the [Python worker](../src/speech/providers/piper/worker.py). The popup session reuses the process for the same voice. Cancellation terminates the child even during model loading or inference. A Windows port needs an interruptible transport available on Windows.
+The [Piper backend](../src/speech/providers/piper/mod.rs) uses a Unix socket pair to send one JSON line per reading and receive progress and completion bytes. Linux x86_64 and macOS arm64 start the [Rust worker](../src/speech/providers/piper/worker/src/main.rs). Other supported targets use the [Python worker](../src/speech/providers/piper/worker.py). The popup session reuses the process for the same voice. Cancellation terminates the child even during model loading or inference. A Windows port needs an interruptible transport available on Windows.
 
-#### Linux x86_64 runtime
+#### Native Piper runtimes
 
 Run `scripts/package-piper-linux.sh` on Linux x86_64 with Rust, ALSA development files, GCC/G++, CMake 3.26+, Ninja, curl, tar and zip. Build on the oldest supported distribution to set the glibc and libstdc++ baseline.
+
+Run `scripts/package-piper-macos.sh` on Apple Silicon with the Xcode Command Line Tools, native arm64 Rust, CMake 3.26+, Ninja, curl, tar and zip. The script checks the architecture and code signature of the worker and both dynamic libraries. ONNX Runtime 1.32.0 requires macOS 14 or later.
 
 Each run resolves GitHub’s latest stable releases and downloads fresh archives for Piper, eSpeak NG, OpenJTalk and ONNX Runtime. When the OpenJTalk fork has no release, the script reads its commit from the selected Piper release. For eSpeak NG 1.52, the script exposes the existing clause terminator function through the API Piper expects.
 
 The script checks ONNX Runtime against GitHub’s release digest. For generated source archives, it records the first SHA-256 for each revision under `target/piper-tmp/` and rejects subsequent changes. The ZIP contains `versions.txt` with the selected revisions and hashes.
 
-After the worker passes its self-check, the script writes `target/altumflow-piper-<version>-<digest-prefix>-linux-x86_64.zip` and updates [package.rs](../src/speech/providers/piper/package.rs). Build Altumflow after packaging so it uses that archive’s name, size and SHA-256. Publish the exact ZIP and corresponding sources and build instructions under the GitHub release tag listed in `package.rs`. Commit the generated metadata with the app release.
+After the worker passes its self-check, the script writes `target/altumflow-piper-<version>-<digest-prefix>-<platform>.zip` and updates [package.rs](../src/speech/providers/piper/package.rs) for `linux-x86_64` or [package_macos.rs](../src/speech/providers/piper/package_macos.rs) for `macos-arm64`. Build Altumflow after packaging so it uses that archive’s name, size and SHA-256. Publish the exact ZIP and corresponding sources and build instructions under the GitHub release tag listed in the generated file. Commit the generated metadata with the app release.
 
 **Install Piper** checks for the ZIP under `$XDG_DATA_HOME/altumflow/piper` (default `~/.local/share/altumflow/piper`) first. Debug builds also look in the checkout’s `target/` directory. Otherwise the installer fetches the release asset. All paths use the same verification, staged extraction and worker self-check before the atomic switch to `native/`. The previous Python setup lives in `runtime/`. Voice files remain at the top level. Japanese installs only the dictionary files and license from the pinned pyopenjtalk-plus wheel into `openjtalk/` beside the model.

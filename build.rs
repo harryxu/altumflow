@@ -6,20 +6,29 @@ const TRANSLATION_BRIDGE: &str =
 const SPEECH_BRIDGE: &str = "src/speech/providers/macos/macos.swift";
 
 fn main() {
+    let os = env::var("CARGO_CFG_TARGET_OS").expect("CARGO_CFG_TARGET_OS not set");
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").expect("CARGO_CFG_TARGET_ARCH not set");
+    println!("cargo:rustc-check-cfg=cfg(native_piper)");
+    if matches!(
+        (os.as_str(), arch.as_str()),
+        ("linux", "x86_64") | ("macos", "aarch64")
+    ) {
+        println!("cargo:rustc-cfg=native_piper");
+    }
+
     println!("cargo:rerun-if-changed={TRANSLATION_BRIDGE}");
     println!("cargo:rerun-if-changed={SPEECH_BRIDGE}");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+    if os != "macos" {
         return;
     }
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
-    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-        Ok("aarch64") => "arm64",
-        Ok("x86_64") => "x86_64",
-        Ok(other) => panic!("Unsupported macOS architecture for Swift bridge: {other}"),
-        Err(err) => panic!("CARGO_CFG_TARGET_ARCH not set: {err}"),
+    let arch = match arch.as_str() {
+        "aarch64" => "arm64",
+        "x86_64" => "x86_64",
+        other => panic!("Unsupported macOS architecture for Swift bridge: {other}"),
     };
     let deployment_target =
         env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "13.0".to_owned());
