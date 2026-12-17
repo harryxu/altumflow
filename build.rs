@@ -80,6 +80,8 @@ fn main() {
     ]);
     if env::var("PROFILE").as_deref() == Ok("release") {
         cmd.arg("-O");
+        // The Swift bridge links statically. Avoid shipping a large Mach-O export trie.
+        println!("cargo:rustc-link-arg-bin=altumflow=-Wl,-no_exported_symbols");
     }
 
     let status = cmd

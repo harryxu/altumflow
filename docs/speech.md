@@ -307,6 +307,12 @@ For a real engine, count live models in the worker and try these actions with on
 
 If the count stays above zero, look for a reference in application settings, a global cache, or a detached task. Dropping the backend should signal the worker to exit without blocking the UI thread.
 
+### Edge TTS voice list
+
+The [Edge TTS client](../src/speech/providers/edge/client.rs) uses `msedge-tts` for both voice discovery and speech synthesis. We deferred switching voice discovery to `curl` because Altumflow would need to track changes to the endpoint and request headers and verify system proxy support.
+
+On macOS arm64 at commit `65c839a`, a prototype replaced only the `reqwest`-backed voice list request with `curl` and kept WebSocket synthesis intact. The release executable shrank from 28.82 MiB to 27.30 MiB. This 1.52 MiB saving predates the release profile and linker changes. If revisiting the switch, measure it against the current build and test voice refresh with and without a proxy, including timeout and cached voice fallback.
+
 ### Piper platform support
 
 The [registry](../src/speech/providers/mod.rs) includes Piper on Linux and macOS in both debug and release builds. The macOS guard applies to the native speech provider.
