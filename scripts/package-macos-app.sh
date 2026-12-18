@@ -50,7 +50,7 @@ fi
 
 echo "Building Altumflow ($PROFILE)..."
 if [[ "$PROFILE" == "release" ]]; then
-  "$CARGO_BIN" build --release --manifest-path "$ROOT_DIR/Cargo.toml"
+  "$CARGO_BIN" build --release --locked --manifest-path "$ROOT_DIR/Cargo.toml"
   BIN_PATH="$ROOT_DIR/target/release/altumflow"
 else
   "$CARGO_BIN" build --manifest-path "$ROOT_DIR/Cargo.toml"

@@ -10,6 +10,8 @@ publish = false
 anyhow = "1"
 async-channel = "2"
 gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+hex = "0.4"
+ring = "0.17"
 msedge-tts = { version = "0.4.1", default-features = false, features = ["smol-runtime"] }
 rodio = { version = "0.21.1", default-features = false, features = ["playback", "mp3"] }
 rusqlite = { version = "0.35", features = ["bundled"] }

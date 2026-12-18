@@ -1,4 +1,4 @@
-use super::{EngineSetup, EngineStatus, voices};
+use super::{EngineSetup, EngineStatus};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -65,7 +65,7 @@ pub fn install(root: &Path, cancel: &AtomicBool, _: impl FnMut(u64)) -> Result<(
         create
             .args(["--no-config", "venv", "--python", "3.11"])
             .arg(&runtime);
-        voices::run(
+        crate::download::run(
             &mut create,
             cancel,
             || {},
@@ -91,7 +91,7 @@ pub fn install(root: &Path, cancel: &AtomicBool, _: impl FnMut(u64)) -> Result<(
     if reinstall {
         install.arg("--reinstall");
     }
-    voices::run(
+    crate::download::run(
         &mut install,
         cancel,
         || {},

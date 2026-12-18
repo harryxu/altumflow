@@ -63,6 +63,14 @@ On KDE Plasma, an app-specific window rule can set **Initial placement** to **Ce
 
 Selection translation fills the editable source field and translates it when a new Wayland selection is available. With no new selection, the field is empty and focused. Selecting the same text again makes it available for translation again. Choose a source language or **Auto detect**, and select a target from English, Chinese, Japanese, Korean, French, and German. The target defaults to Chinese. The popup shows a result section for each configured provider. Editing the source text leaves existing translations visible. Press Enter to submit your edits to the expanded providers. Reopening a provider section displays its cached translation when available. Language choices last for the resident session. Each provider section restores its last expanded or collapsed state across restarts.
 
+## App updates
+
+Choose **Check for Updates…** in the tray menu or go to **Settings → About**.
+Official releases check daily and download only when you choose **Download Update**.
+Linux AppImage users can restart to apply an update. On Apple Silicon, open the
+downloaded disk image, quit Altumflow, and drag the app to Applications.
+See [App updates and release signing](docs/updates.md) for details.
+
 ## Settings
 
 Click the gear in the translation popup to open Settings. In **General**, choose a font size for the source text and translated text. The change applies immediately and is saved for the next launch. Use **Open configuration folder** to find `config.yml`. The file groups font size under `appearance` and provider preferences under `translators`.
@@ -122,6 +130,18 @@ Set `ALTUMFLOW_TRACE=1` when starting Altumflow to log the time from handling a 
 The desktop validation criteria are in [ADR 0003](docs/adr/0003-show-the-popup-before-cloud-translation-completes.md).
 
 An initial release-build check in an isolated Sway Wayland session passed the shortcut, selection, move, resize, reopen, and clipboard workflows. Across 20 warm activations, the sampled shortcut-to-visible-frame P95 was 126.5 ms and background RSS was 76.4 MiB. Validation on Omarchy and KDE Plasma is pending.
+
+## Inspect release binary size
+
+Run `python3 scripts/binary-size.py` from the repository root. It uses Python 3.9+ and the normal Rust build tools to relink the release executable with a temporary linker map. Open `target/binary-size.html` directly in a browser. The report works offline and includes a searchable treemap, section breakdowns and a sortable table. The matching JSON snapshot is saved beside it.
+
+To compare two builds, keep the first snapshot and give the new report a different name.
+
+```sh
+python3 scripts/binary-size.py --compare target/binary-size.json -o target/changes.html
+```
+
+For an existing build, pass `--binary PATH --map PATH` with the executable and map from the same link. Supported formats are 64-bit Mach-O with Apple's linker and little-endian ELF64 with LLD or GNU ld. Compare builds for the same platform and architecture. The total is the executable's file size. Per-crate figures are estimates because LTO can move or merge code. Crates with the same name share one entry.
 
 ## License
 

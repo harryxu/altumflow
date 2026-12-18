@@ -11,7 +11,7 @@ use objc2_app_kit::{
     NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSStatusBar,
     NSStatusItem, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSSize, NSObject, NSString};
+use objc2_foundation::{NSObject, NSSize, NSString};
 
 use crate::desktop::Command;
 
@@ -52,7 +52,7 @@ pub(crate) struct MenuItemSpec {
     pub(crate) command: Command,
 }
 
-pub(crate) const MENU_ITEMS: [MenuItemSpec; 4] = [
+pub(crate) const MENU_ITEMS: [MenuItemSpec; 5] = [
     MenuItemSpec {
         label: "Open Translation",
         tag: 1,
@@ -62,6 +62,11 @@ pub(crate) const MENU_ITEMS: [MenuItemSpec; 4] = [
         label: "Settings",
         tag: 2,
         command: Command::OpenSettings,
+    },
+    MenuItemSpec {
+        label: "Check for Updates…",
+        tag: 5,
+        command: Command::CheckUpdates,
     },
     MenuItemSpec {
         label: "About",
@@ -162,6 +167,7 @@ struct TrayState {
 }
 
 thread_local! {
+    static UPDATE_AVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static TRAY_STATE: RefCell<Option<TrayState>> = const { RefCell::new(None) };
     static TRAY_COMMANDS: RefCell<Option<Sender<Command>>> = const { RefCell::new(None) };
 }
@@ -185,6 +191,21 @@ pub fn set_visible(visible: bool) -> Result<()> {
         hide();
         Ok(())
     }
+}
+
+pub fn set_update_available(available: bool) {
+    UPDATE_AVAILABLE.set(available);
+    TRAY_STATE.with(|slot| {
+        if let Some(state) = slot.borrow().as_ref()
+            && let Some(item) = state.menu.itemWithTag(5)
+        {
+            item.setTitle(&NSString::from_str(if available {
+                "● Update Available…"
+            } else {
+                "Check for Updates…"
+            }));
+        }
+    });
 }
 
 fn show() -> Result<()> {
@@ -246,6 +267,7 @@ fn show() -> Result<()> {
         });
     });
 
+    set_update_available(UPDATE_AVAILABLE.get());
     Ok(())
 }
 
@@ -335,7 +357,16 @@ mod tests {
     #[test]
     fn menu_items_match_expected_labels_and_dispatch_commands() {
         let labels: Vec<&str> = MENU_ITEMS.iter().map(|item| item.label).collect();
-        assert_eq!(labels, vec!["Open Translation", "Settings", "About", "Quit"]);
+        assert_eq!(
+            labels,
+            vec![
+                "Open Translation",
+                "Settings",
+                "Check for Updates…",
+                "About",
+                "Quit"
+            ]
+        );
 
         let (sender, receiver) = async_channel::bounded(4);
         for item in MENU_ITEMS {

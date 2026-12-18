@@ -8,8 +8,8 @@ use async_channel::{Receiver, Sender};
 use futures_lite::future::race;
 use ksni::{Icon, MenuItem, Tray, TrayMethods as _, menu::StandardItem};
 
-use crate::desktop::{APP_ID, Command};
 use super::{is_hyprland, is_omarchy};
+use crate::desktop::{APP_ID, Command};
 
 const SYMBOLIC_ICON_NAME: &str = "altumflow-symbolic";
 const SYMBOLIC_ICON: &[u8] = include_bytes!("../../../assets/tray-icon-src.svg");
@@ -92,9 +92,15 @@ impl Tray for AltumflowTray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
+        let update = if super::tray_control().lock().unwrap().update_available {
+            "● Update Available…"
+        } else {
+            "Check for Updates…"
+        };
         [
             ("Open Translation", Command::Translate),
             ("Settings", Command::OpenSettings),
+            (update, Command::CheckUpdates),
             ("About", Command::OpenAbout),
             ("Quit", Command::Quit),
         ]
@@ -113,7 +119,11 @@ impl Tray for AltumflowTray {
     }
 }
 
-pub async fn run(commands: Sender<Command>, stop: Receiver<()>) -> Result<()> {
+pub async fn run(
+    commands: Sender<Command>,
+    stop: Receiver<()>,
+    changes: Receiver<()>,
+) -> Result<()> {
     // Omarchy resolves the icon by name and paints it with the bar foreground.
     // Other hosts can continue to display the high-contrast pixmaps.
     let data_home = if is_hyprland() && is_omarchy() {
@@ -130,7 +140,12 @@ pub async fn run(commands: Sender<Command>, stop: Receiver<()>) -> Result<()> {
         .await?;
     race(
         async {
-            commands.closed().await;
+            race(commands.closed(), async {
+                while changes.recv().await.is_ok() {
+                    tray.update(|_| ()).await;
+                }
+            })
+            .await;
         },
         async {
             let _ = stop.recv().await;

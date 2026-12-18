@@ -205,7 +205,7 @@ fi
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   echo "Building Altumflow ($PROFILE)..."
   if [[ "$PROFILE" == "release" ]]; then
-    "$CARGO_BIN" build --release --manifest-path "$ROOT_DIR/Cargo.toml"
+    "$CARGO_BIN" build --release --locked --manifest-path "$ROOT_DIR/Cargo.toml"
   else
     "$CARGO_BIN" build --manifest-path "$ROOT_DIR/Cargo.toml"
   fi

@@ -5,6 +5,7 @@ mod popup;
 mod settings;
 mod translation;
 mod ui;
+mod update;
 
 use std::{
     cell::RefCell,
@@ -104,6 +105,7 @@ fn main() -> Result<()> {
             let initial_shortcuts = settings.read(cx).global_shortcuts(cx);
             let show_tray_icon = settings.read(cx).show_tray_icon(cx);
             desktop::start_shortcuts(sender.clone(), &initial_shortcuts);
+            update::Updates::start(settings.read(cx).updates.clone(), sender.clone(), cx);
             desktop::start_tray(sender, show_tray_icon, cx);
             let auto_dismiss =
                 env::var_os("ALTUMFLOW_KEEP_POPUP_OPEN").as_deref() != Some("1".as_ref());
@@ -131,10 +133,16 @@ fn main() -> Result<()> {
                             selection = reader;
                             result.map_err(|error| SharedString::from(error.to_string()))
                         }
-                        Command::OpenSettings | Command::OpenAbout => {
+                        Command::OpenSettings | Command::OpenAbout | Command::CheckUpdates => {
                             cx.update(|cx| {
                                 cx.activate(true);
-                                if command == Command::OpenAbout {
+                                if command == Command::CheckUpdates {
+                                    let updates = settings.read(cx).updates.clone();
+                                    if !updates.read(cx).available() {
+                                        updates.update(cx, |updates, cx| updates.check(true, cx));
+                                    }
+                                }
+                                if command != Command::OpenSettings {
                                     AppSettings::open_about(settings.clone(), cx)
                                 } else {
                                     AppSettings::open(settings.clone(), cx)
@@ -151,6 +159,19 @@ fn main() -> Result<()> {
                             cx.background_executor()
                                 .spawn(async { desktop::cleanup_popup() })
                                 .await;
+                            #[cfg(target_os = "linux")]
+                            {
+                                let restart = cx.update(|cx| {
+                                    let updates = settings.read(cx).updates.clone();
+                                    updates.update(cx, |updates, _| updates.restart.take())
+                                });
+                                if let Some(restart) = restart {
+                                    drop(_instance);
+                                    if let Err(error) = restart.restart() {
+                                        eprintln!("Could not restart Altumflow. {error}");
+                                    }
+                                }
+                            }
                             cx.update(|cx| cx.quit());
                             break;
                         }

@@ -1,0 +1,164 @@
+name: Release Altumflow
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-release-${{ github.ref }}
+
+jobs:
+  validate:
+    if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease)
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      public_key: ${{ steps.key.outputs.public_key }}
+      published: ${{ steps.existing.outputs.published }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          tag=""
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then tag="$GITHUB_REF_NAME"; fi
+          version=$(python3 scripts/app-release.py "$tag")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check whether the release was already uploaded
+        if: github.event_name != 'workflow_dispatch'
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -Fxq latest.json.sig; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: key
+        if: github.event_name != 'workflow_dispatch' && steps.existing.outputs.published != 'true'
+        env:
+          KEY: ${{ secrets.ALTUMFLOW_UPDATE_PRIVATE_KEY }}
+        run: |
+          : "${KEY:?Set ALTUMFLOW_UPDATE_PRIVATE_KEY to an Ed25519 PEM key}"
+          der=$(printf '%s' "$KEY" | openssl pkey -pubout -outform DER | xxd -p -c 100)
+          [[ "$der" =~ ^302a300506032b6570032100[0-9a-f]{64}$ ]]
+          echo "public_key=${der:24}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: validate
+    if: needs.validate.outputs.published != 'true'
+    strategy:
+      fail-fast: false
+      # https://github.com/AppImage/appimagetool/releases/expanded_assets/1.9.1
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+            tool_hash: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+            tool_hash: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      ALTUMFLOW_UPDATE_PUBLIC_KEY: ${{ needs.validate.outputs.public_key }}
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up build tools
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y librsvg2-bin desktop-file-utils libasound2-dev \
+              libfontconfig1-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+              libvulkan-dev libx11-xcb-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+              libxcb-xkb-dev libxcb-randr0-dev libxcb-xinput-dev libxcb-render0-dev libxcb-shm0-dev
+          else
+            brew install librsvg
+          fi
+          mkdir dist
+      - name: Test
+        run: |
+          CARGO_TARGET_DIR=target/tests cargo test --locked
+          cargo clean --target-dir target/tests
+      - name: Package AppImage
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p target
+          curl -fsSL --retry 3 -o target/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$(uname -m).AppImage"
+          echo "${{ matrix.tool_hash }}  target/appimagetool" | sha256sum -c -
+          chmod +x target/appimagetool
+          scripts/package-linux-appimage.sh --appimagetool "$PWD/target/appimagetool" --out-dir "$PWD/dist"
+          APPIMAGE_EXTRACT_AND_RUN=1 dist/*.AppImage --help
+      - name: Package ad-hoc signed Apple Silicon disk image
+        if: runner.os == 'macOS'
+        run: |
+          scripts/package-macos-app.sh
+          lipo -verify_arch arm64 target/macos/Altumflow.app/Contents/MacOS/altumflow
+          mkdir target/dmg
+          mv target/macos/Altumflow.app target/dmg/
+          ln -s /Applications target/dmg/Applications
+          image="dist/Altumflow-$VERSION-aarch64.dmg"
+          hdiutil create -volname Altumflow -srcfolder target/dmg -format UDZO "$image"
+          hdiutil verify "$image"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: app-*
+          merge-multiple: true
+          path: dist
+      - name: Generate checksums and update manifest
+        run: python3 scripts/app-release.py "v${{ needs.validate.outputs.version }}" dist
+      - name: Sign and verify the manifest
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          KEY: ${{ secrets.ALTUMFLOW_UPDATE_PRIVATE_KEY }}
+          PUBLIC_KEY: ${{ needs.validate.outputs.public_key }}
+        run: |
+          test -n "$PUBLIC_KEY"
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s' "$KEY") \
+            -in dist/latest.json -out dist/latest.json.sig
+          printf '302a300506032b6570032100%s' "$PUBLIC_KEY" | xxd -r -p > public.der
+          openssl pkeyutl -verify -rawin -pubin -inkey public.der -keyform DER \
+            -in dist/latest.json -sigfile dist/latest.json.sig
+      - name: Publish complete release
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.AppImage dist/*.dmg dist/SHA256SUMS dist/latest.json
+            gh release upload "$GITHUB_REF_NAME" dist/latest.json.sig
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest \
+              --title "Altumflow ${GITHUB_REF_NAME#v}" --generate-notes
+          fi

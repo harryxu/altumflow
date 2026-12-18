@@ -1,4 +1,5 @@
 mod config;
+pub mod download;
 mod language;
 pub mod speech;
 

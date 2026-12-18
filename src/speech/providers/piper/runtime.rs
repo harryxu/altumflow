@@ -9,8 +9,8 @@ use std::{
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use zip::ZipArchive;
 
-use super::voices::{download_file, run, verify};
 use super::{EngineSetup, EngineStatus};
+use crate::download::{download_file, run, verify};
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 include!("package.rs");

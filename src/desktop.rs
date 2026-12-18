@@ -27,8 +27,8 @@ use macos as platform;
 pub use platform::active_display_id;
 pub use platform::{
     Selection, cleanup_popup, focus_popup, prepare_popup, register_shortcut, set_tray_visible,
-    shutdown_shortcuts, shutdown_tray, start_shortcuts, start_tray, system_autostart_host,
-    system_popup_host, system_shortcut_host,
+    set_update_available, shutdown_shortcuts, shutdown_tray, start_shortcuts, start_tray,
+    system_autostart_host, system_popup_host, system_shortcut_host,
 };
 
 pub const APP_ID: &str = "io.github.harryxu.Altumflow";
@@ -80,6 +80,7 @@ pub enum Command {
     TranslateSelection,
     OpenSettings,
     OpenAbout,
+    CheckUpdates,
     Quit,
 }
 
@@ -90,6 +91,7 @@ impl Command {
             Self::TranslateSelection => b'a',
             Self::OpenSettings => b's',
             Self::OpenAbout => b'b',
+            Self::CheckUpdates => b'u',
             Self::Quit => b'q',
         }
     }
@@ -163,6 +165,7 @@ impl Instance {
                         b'a' => Command::TranslateSelection,
                         b's' => Command::OpenSettings,
                         b'b' => Command::OpenAbout,
+                        b'u' => Command::CheckUpdates,
                         b'q' => Command::Quit,
                         _ => continue,
                     };
@@ -230,6 +233,7 @@ mod tests {
             Command::TranslateSelection,
             Command::OpenSettings,
             Command::OpenAbout,
+            Command::CheckUpdates,
             Command::Quit,
         ] {
             assert!(Instance::acquire_in(&dir, Some(expected)).unwrap().is_none());

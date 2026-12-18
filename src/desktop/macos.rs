@@ -18,6 +18,7 @@ pub mod tray;
 mod window;
 
 pub use selection::Selection;
+pub use tray::set_update_available;
 
 pub fn system_autostart_host() -> Arc<dyn AutostartHost> {
     autostart::system_autostart_host()

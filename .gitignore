@@ -424,3 +424,4 @@ $RECYCLE.BIN/
 *.lnk
 
 # End of https://www.toptal.com/developers/gitignore/api/qt,qml,vim,rust,linux,python,macos,windows,swift
+scripts/binary-size.html

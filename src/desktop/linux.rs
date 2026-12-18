@@ -298,6 +298,8 @@ pub(super) fn instance_directory() -> Result<PathBuf> {
 struct TrayControl {
     commands: Option<Sender<Command>>,
     stop: Option<Sender<()>>,
+    changes: Option<Sender<()>>,
+    update_available: bool,
 }
 
 fn tray_control() -> &'static Mutex<TrayControl> {
@@ -315,6 +317,14 @@ pub fn start_tray(commands: Sender<Command>, visible: bool, cx: &gpui::App) {
     }
 }
 
+pub fn set_update_available(available: bool) {
+    let mut control = tray_control().lock().unwrap();
+    control.update_available = available;
+    if let Some(tx) = &control.changes {
+        let _ = tx.try_send(());
+    }
+}
+
 pub fn set_tray_visible(visible: bool, cx: &gpui::App) {
     let mut control = tray_control().lock().unwrap();
     if visible {
@@ -325,23 +335,27 @@ pub fn set_tray_visible(visible: bool, cx: &gpui::App) {
             return;
         };
         let (stop_tx, stop_rx) = async_channel::bounded(1);
+        let (changes, rx) = async_channel::bounded(1);
+        control.changes = Some(changes);
         control.stop = Some(stop_tx);
         drop(control);
         cx.background_executor()
             .spawn(async move {
-                if let Err(error) = tray::run(commands, stop_rx).await {
+                if let Err(error) = tray::run(commands, stop_rx, rx).await {
                     eprintln!("Could not start the Altumflow tray icon. {error:#}");
                 }
             })
             .detach();
     } else {
         control.stop.take();
+        control.changes.take();
     }
 }
 
 pub fn shutdown_tray() {
     let mut control = tray_control().lock().unwrap();
     control.stop.take();
+    control.changes.take();
     control.commands.take();
 }
 

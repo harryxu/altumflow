@@ -110,6 +110,7 @@ pub(crate) trait ProviderPanel {
 }
 
 pub struct AppSettings {
+    pub updates: Entity<crate::update::Updates>,
     config: ConfigFile,
     general: Entity<GeneralSettings>,
     speech: SpeechPreferences,
@@ -192,6 +193,7 @@ impl AppSettings {
             provider.subscribe_changes(cx);
         }
         Self {
+            updates: cx.new(|_| crate::update::Updates::new(config.clone(), &saved)),
             general: cx.new(|cx| {
                 GeneralSettings::load(config.clone(), shortcut_host, autostart_host, cx)
             }),
@@ -480,6 +482,7 @@ impl AppSettings {
                 desktop::set_window_in_dock(window, true, cx);
                 let settings_entity = settings.clone();
                 let settings = settings.read(cx);
+                let updates = settings.updates.clone();
                 let general = settings.general.clone();
                 let provider_entries = settings.providers.clone();
                 cx.new(|cx| {
@@ -495,6 +498,7 @@ impl AppSettings {
                         }
                     })
                     .detach();
+                    cx.observe(&updates, |_, _, cx| cx.notify()).detach();
                     cx.observe(&general, |_, _, cx| cx.notify()).detach();
                     cx.observe(&settings_entity, |_, _, cx| cx.notify())
                         .detach();
@@ -715,6 +719,10 @@ impl Render for SettingsWindow {
                 SidebarMenuItem::new("About")
                     .id("about")
                     .icon(IconName::Info)
+                    .when(
+                        self.settings.read(cx).updates.read(cx).available(),
+                        |item| item.suffix(|_, cx| Label::new("●").text_color(cx.theme().primary)),
+                    )
                     .active(effective_selected == Some(Section::About))
                     .on_click(cx.listener(|view, _, _, cx| view.select(Section::About, cx))),
             );
@@ -755,7 +763,9 @@ impl Render for SettingsWindow {
                         GeneralSettings::render_panel(&self.general, &query, cx).into_any_element()
                     }
                     Section::Speech => self.render_speech(window, cx),
-                    Section::About => about::render(cx).into_any_element(),
+                    Section::About => {
+                        about::render(self.settings.read(cx).updates.clone(), cx).into_any_element()
+                    }
                     Section::Provider(id) => match self.find_provider(id) {
                         Some((_, panel)) => panel.render(&query, cx),
                         None => div().into_any_element(),
