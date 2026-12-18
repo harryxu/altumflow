@@ -19,7 +19,6 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
-      public_key: ${{ steps.key.outputs.public_key }}
       published: ${{ steps.existing.outputs.published }}
     steps:
       - uses: actions/checkout@v6
@@ -40,19 +39,32 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -Fxq latest.json.sig; then
             echo "published=true" >> "$GITHUB_OUTPUT"
           fi
+
+  signing_key:
+    needs: validate
+    if: github.event_name != 'workflow_dispatch' && needs.validate.outputs.published != 'true'
+    environment: release
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      public_key: ${{ steps.key.outputs.public_key }}
+    steps:
       - id: key
-        if: github.event_name != 'workflow_dispatch' && steps.existing.outputs.published != 'true'
         env:
           KEY: ${{ secrets.ALTUMFLOW_UPDATE_PRIVATE_KEY }}
         run: |
-          : "${KEY:?Set ALTUMFLOW_UPDATE_PRIVATE_KEY to an Ed25519 PEM key}"
+          : "${KEY:?Set ALTUMFLOW_UPDATE_PRIVATE_KEY in the release environment}"
           der=$(printf '%s' "$KEY" | openssl pkey -pubout -outform DER | xxd -p -c 100)
           [[ "$der" =~ ^302a300506032b6570032100[0-9a-f]{64}$ ]]
           echo "public_key=${der:24}" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: validate
-    if: needs.validate.outputs.published != 'true'
+    needs: [validate, signing_key]
+    # Manual builds intentionally skip the protected signing job.
+    if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      needs.validate.outputs.published != 'true' &&
+      (github.event_name == 'workflow_dispatch' || needs.signing_key.result == 'success')
     strategy:
       fail-fast: false
       # https://github.com/AppImage/appimagetool/releases/expanded_assets/1.9.1
@@ -69,7 +81,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.validate.outputs.version }}
-      ALTUMFLOW_UPDATE_PUBLIC_KEY: ${{ needs.validate.outputs.public_key }}
+      ALTUMFLOW_UPDATE_PUBLIC_KEY: ${{ needs.signing_key.outputs.public_key }}
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:
@@ -78,6 +90,9 @@ jobs:
           persist-credentials: false
       - name: Set up build tools
         run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            test -n "$ALTUMFLOW_UPDATE_PUBLIC_KEY"
+          fi
           test "$(uname -m)" = "${{ matrix.arch }}"
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
@@ -118,42 +133,62 @@ jobs:
           hdiutil verify "$image"
       - uses: actions/upload-artifact@v4
         with:
-          name: app-${{ matrix.os }}
+          name: app-package-${{ matrix.os }}
           path: dist/*
           if-no-files-found: error
 
-  release:
+  manifest:
     needs: [validate, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: app-*
+          pattern: app-package-*
           merge-multiple: true
           path: dist
       - name: Generate checksums and update manifest
         run: python3 scripts/app-release.py "v${{ needs.validate.outputs.version }}" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-manifest
+          path: |
+            dist/latest.json
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  release:
+    needs: [signing_key, manifest]
+    if: github.event_name != 'workflow_dispatch'
+    environment: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: app-*
+          merge-multiple: true
+          path: dist
       - name: Sign and verify the manifest
-        if: github.event_name != 'workflow_dispatch'
         env:
           KEY: ${{ secrets.ALTUMFLOW_UPDATE_PRIVATE_KEY }}
-          PUBLIC_KEY: ${{ needs.validate.outputs.public_key }}
+          PUBLIC_KEY: ${{ needs.signing_key.outputs.public_key }}
         run: |
           test -n "$PUBLIC_KEY"
+          (cd dist && sha256sum --check SHA256SUMS)
           openssl pkeyutl -sign -rawin -inkey <(printf '%s' "$KEY") \
             -in dist/latest.json -out dist/latest.json.sig
           printf '302a300506032b6570032100%s' "$PUBLIC_KEY" | xxd -r -p > public.der
           openssl pkeyutl -verify -rawin -pubin -inkey public.der -keyform DER \
             -in dist/latest.json -sigfile dist/latest.json.sig
       - name: Publish complete release
-        if: github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/*.AppImage dist/*.dmg dist/SHA256SUMS dist/latest.json

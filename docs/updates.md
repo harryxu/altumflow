@@ -31,13 +31,18 @@ continue when you close Settings. Use **Cancel** to stop a transfer.
 
 ## Configure release signing once
 
-Generate a dedicated Ed25519 private key with OpenSSL 3 or later. Store the
-unencrypted PEM in the GitHub Actions repository secret
-`ALTUMFLOW_UPDATE_PRIVATE_KEY`. Back it up in a secure location outside the
+In **Settings → Environments**, create the `release` environment. Choose
+**Selected branches and tags** and add a **Tag** rule for `v*`. Leave
+required reviewers and the wait timer off for unattended releases.
+
+Store the unencrypted Ed25519 PEM as the **environment secret**
+`ALTUMFLOW_UPDATE_PRIVATE_KEY` under `release`. When migrating, use the
+existing signing key. Remove any repository-level copy after confirming
+the environment secret is in place. Keep a secure backup outside the
 checkout. Never commit the key or print it in CI logs.
 
-For example, with an authenticated GitHub CLI and a new, secure backup path
-in `KEY_PATH`, run from the repository root:
+For a new signing key, use OpenSSL 3 or later, an authenticated GitHub CLI
+and a new, secure backup path in `KEY_PATH`. Run from the repository root.
 
 ```sh
 (
@@ -45,7 +50,7 @@ in `KEY_PATH`, run from the repository root:
   umask 077
   set -C
   openssl genpkey -algorithm ED25519 > "${KEY_PATH:?Choose a new private key path}"
-  gh secret set ALTUMFLOW_UPDATE_PRIVATE_KEY < "$KEY_PATH"
+  gh secret set ALTUMFLOW_UPDATE_PRIVATE_KEY --env release < "$KEY_PATH"
 )
 ```
 
@@ -60,7 +65,7 @@ code signing.
    the changes and make sure the desired commit is on GitHub.
 2. Optionally run **Actions → Release Altumflow → Run workflow** on that
    revision. This tests all three builds, uploads test packages as workflow
-   artifacts, and validates the manifest without accessing the signing key
+   artifacts, and validates the manifest without entering the release environment
    or publishing a release. These packages have no embedded update key.
 3. Push a stable `vX.Y.Z` tag matching the root package version. The workflow
    creates a GitHub Release with generated notes and marks it Latest. You
