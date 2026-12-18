@@ -54,7 +54,7 @@ cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DONNXRUNTIME_LIB="$work/ort/lib/$ort_lib" \
     -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH="$library_rpath"
 cmake --build "$build" --target piper
-if [[ $platform == macos-arm64 ]]; then
+if [[ $platform == macos-aarch64 ]]; then
     cp "$build/libpiper.dylib" "$work/ort/lib/libonnxruntime.1.dylib" "$runtime/lib/"
 else
     cp "$build/libpiper.so" "$work/ort/lib/libonnxruntime.so.1" "$work/ort/lib/libonnxruntime_providers_shared.so" "$runtime/lib/"
@@ -83,7 +83,7 @@ EOF
 PIPER_VERSION="$piper_version" cargo rustc --locked --release --manifest-path "$provider/worker/Cargo.toml" \
     --target-dir "$root/target/piper-worker" -- -L "native=$runtime/lib" -C "link-arg=-Wl,-rpath,$worker_rpath"
 cp target/piper-worker/release/piper-worker "$runtime/"
-if [[ $platform == macos-arm64 ]]; then
+if [[ $platform == macos-aarch64 ]]; then
     for binary in "$runtime/piper-worker" "$runtime"/lib/*.dylib; do
         [[ $(lipo -archs "$binary") == arm64 ]] || exit 1
         codesign --verify "$binary"
@@ -91,7 +91,7 @@ if [[ $platform == macos-arm64 ]]; then
 else
     # Reject a mismatched toolchain or library even if the host supports emulation.
     case "$platform" in
-        linux-arm64) machine=AArch64 ;;
+        linux-aarch64) machine=AArch64 ;;
         linux-x86_64) machine="Advanced Micro Devices X86-64" ;;
         *) exit 1 ;;
     esac

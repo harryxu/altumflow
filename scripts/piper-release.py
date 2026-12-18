@@ -12,8 +12,8 @@ VERSION = tomllib.loads((PROVIDER / "worker/Cargo.toml").read_text())["package"]
 PROTOCOL = int((PROVIDER / "protocol-version").read_text())
 PLATFORMS = {
     "linux-x86_64": "package.rs",
-    "linux-arm64": "package_linux_arm64.rs",
-    "macos-arm64": "package_macos.rs",
+    "linux-aarch64": "package_linux_aarch64.rs",
+    "macos-aarch64": "package_macos.rs",
 }
 
 

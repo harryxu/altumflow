@@ -110,14 +110,12 @@ macOS Speech uses `AVSpeechSynthesizer` locally. Choose a source language to ove
 
 Altumflow includes Piper in both debug and release builds on Linux and macOS. [Windows support](docs/speech.md#piper-platform-support) would require changes to how Altumflow communicates with Piper.
 
-1. Install `curl`. The native Rust worker supports Linux x86_64 and arm64 with ALSA, and macOS arm64 with Core Audio. The current native Mac package requires macOS 14 or later. On Intel Macs and other Linux architectures, install [uv](https://docs.astral.sh/uv/getting-started/installation/) as well. Those Linux builds also require PortAudio.
+1. Install `curl`. The native Rust worker supports Linux x86_64 and aarch64 with ALSA, and macOS aarch64 with Core Audio. The current native Mac package requires macOS 14 or later. On Intel Macs and other Linux architectures, install [uv](https://docs.astral.sh/uv/getting-started/installation/) as well. Those Linux builds also require PortAudio.
 2. Open **Settings > Speech** and select **Piper**.
 3. Under **Voices**, click **Download** beside each source language you want to hear. If the engine is missing, Altumflow installs it before downloading the selected voice. Supported builds use the [native runtime](docs/speech.md#piper-platform-support). Other platforms use a dedicated Python 3.11 environment. Click a voice name to open its [model card](https://huggingface.co/rhasspy/piper-voices) and check the license. Each model and configuration uses about 63–77 MB. With the native worker, Japanese also downloads a 33 MB archive for the OpenJTalk dictionary. Download Japanese again if upgrading from Python.
 4. In the translation popup, choose the source language and click **Read aloud**. You can disconnect from the network after setup. Piper processes the text locally.
 
 With the native worker, opening **Settings > Speech** with Piper selected compares your installed worker with the version bundled in Altumflow's download information. This check works offline. Compatible older workers keep working. Expand **Piper engine** below **Voices** to check the version or manage the installation. Click **Update** to install the recommended version, or **Repair** if files are missing. Updating preserves voices and dictionaries. To remove all local Piper data, click **Delete all Piper files…** below the engine controls and confirm. This stops playback and removes the engine, voices, dictionaries and cached files without changing your speech provider selection.
-
-Linux arm64 builds use the Python engine until the first native arm64 worker release is pinned. During this transition, install `uv` and PortAudio.
 
 Piper offers Lessac for English, Huayan for Chinese, Hi-Fi Captain for Japanese, KSS for Korean, SIWIS for French, and Thorsten for German. **Auto detect** uses the writing system and common words. It can miss short French or German phrases and treats Han characters alone as Chinese. Choose the source language explicitly to override a guess.
 

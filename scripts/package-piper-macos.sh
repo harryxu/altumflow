@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $(uname -sm) == 'Darwin arm64' ]] || { echo "Requires macOS arm64" >&2; exit 1; }
-platform=macos-arm64
+platform=macos-aarch64
 ort_platform=osx-arm64
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 ort_lib=libonnxruntime.dylib

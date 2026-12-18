@@ -14,7 +14,7 @@ fn main() {
         ("linux", "aarch64") => {
             // Keep Python available until the first verified ARM64 release is pinned.
             println!("cargo:rerun-if-changed=src/speech/providers/piper");
-            PathBuf::from("src/speech/providers/piper/package_linux_arm64.rs").is_file()
+            PathBuf::from("src/speech/providers/piper/package_linux_aarch64.rs").is_file()
         }
         _ => false,
     };

@@ -80,7 +80,7 @@ jobs:
         env:
           BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          files=(src/speech/providers/piper/{package,package_linux_arm64,package_macos}.rs)
+          files=(src/speech/providers/piper/{package,package_linux_aarch64,package_macos}.rs)
           git add -- "${files[@]}"
           if git diff --quiet HEAD -- "${files[@]}"; then
             echo "Worker metadata already matches $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"

@@ -15,7 +15,7 @@ use crate::download::{download_file, run, verify};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 include!("package.rs");
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-include!("package_linux_arm64.rs");
+include!("package_linux_aarch64.rs");
 #[cfg(target_os = "macos")]
 include!("package_macos.rs");
 
@@ -45,11 +45,11 @@ pub(super) fn command(root: &Path) -> Command {
 }
 
 #[cfg(target_os = "macos")]
-const PLATFORM: &str = "macos-arm64";
+const PLATFORM: &str = "macos-aarch64";
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: &str = "linux-x86_64";
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-const PLATFORM: &str = "linux-arm64";
+const PLATFORM: &str = "linux-aarch64";
 
 #[cfg(target_os = "macos")]
 const LEGACY_HASH: Option<&str> =
@@ -340,6 +340,15 @@ mod tests {
             assert_eq!(setup(root.path()).action, Some("Repair"));
         }
         let record = dir.join("installed.json");
+        for platform in ["linux-arm64", "macos-arm64"] {
+            let info = serde_json::json!({
+                "version": "0.1.0", "protocol_version": PROTOCOL,
+                "platform": platform, "sha256": "a".repeat(64)
+            });
+            fs::write(&record, info.to_string()).unwrap();
+            assert!(!installed(root.path()));
+            assert_eq!(setup(root.path()).action, Some("Repair"));
+        }
         for (version, protocol, playable, status, action) in [
             ("0.9.0", 1, true, EngineStatus::UpdateAvailable, "Update"),
             ("0.10.0", 1, true, EngineStatus::Installed, "Reinstall"),

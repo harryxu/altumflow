@@ -32,7 +32,7 @@ Version the worker in its own [Cargo.toml](../../src/speech/providers/piper/work
 Pushing a `piper-vX.Y.Z` tag matching that version triggers `release-piper.yml`
 in this repository. Manual runs build and verify without publishing.
 
-Build Linux x86_64, Linux arm64 and macOS arm64 in parallel from the tagged commit. After
+Build `linux-x86_64`, `linux-aarch64` and `macos-aarch64` in parallel from the tagged commit. After
 all self-checks pass, publish one GitHub Release containing three
 `altumflow-piper-X.Y.Z-<platform>.zip` files, `SHA256SUMS`, a `manifest.json`
 with version, filenames, sizes and hashes, and corresponding sources and build
@@ -45,7 +45,7 @@ After publication, the release workflow checks out the default branch and
 requires its worker version to match the release tag. It downloads the published
 manifest and ZIPs, checks the manifest against the digest from the build, and
 verifies all three archives against the manifest. It commits only
-[`package.rs`](../../src/speech/providers/piper/package.rs), `package_linux_arm64.rs` and
+[`package.rs`](../../src/speech/providers/piper/package.rs), `package_linux_aarch64.rs` and
 [`package_macos.rs`](../../src/speech/providers/piper/package_macos.rs) directly
 to the default branch. These files are generated entirely from verified release
 data. Upstream dependency changes still require a pull request.
