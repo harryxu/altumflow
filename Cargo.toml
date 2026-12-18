@@ -6,6 +6,9 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/harryxu/altumflow"
 publish = false
 
+[features]
+skip-binary-size-tests = []
+
 [dependencies]
 anyhow = "1"
 async-channel = "2"

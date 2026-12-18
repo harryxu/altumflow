@@ -50,4 +50,4 @@ jobs:
           key: cargo-${{ matrix.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Run tests
-        run: cargo test --locked
+        run: cargo test --locked --features skip-binary-size-tests

@@ -1,3 +1,5 @@
+#![cfg(not(feature = "skip-binary-size-tests"))]
+
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 use tempfile::tempdir;

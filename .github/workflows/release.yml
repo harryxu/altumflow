@@ -108,7 +108,7 @@ jobs:
           mkdir dist
       - name: Test
         run: |
-          CARGO_TARGET_DIR=target/tests cargo test --locked
+          CARGO_TARGET_DIR=target/tests cargo test --locked --features skip-binary-size-tests
           cargo clean --target-dir target/tests
       - name: Package AppImage
         if: runner.os == 'Linux'

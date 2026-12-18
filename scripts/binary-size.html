@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Binary size · Altumflow</title>
+<style>
+:root { font: 15px/1.5 system-ui, sans-serif; color: #18253c; background: #f6f8fc; --line: #dce2ec; --muted: #54647e; --blue: #2646d7 }
+* { box-sizing: border-box }
+body,h1,h2,p { margin: 0 }
+body { font-variant-numeric: tabular-nums }
+main,header { width: min(1224px,94%); margin: auto }
+nav,.panel { background: white; border-bottom: 1px solid var(--line) }
+header,.row,.tools,.filters { display: flex; align-items: center; flex-wrap: wrap; gap: 12px }
+header { min-height: 64px; padding: 10px 0; font-size: 14px }
+header strong { font-size: 17px; letter-spacing: -.5px }
+header span { border-left: 1px solid var(--line); padding-left: 14px }
+button,input { font: inherit; color: inherit; border-radius: 6px }
+button { cursor: pointer; padding: 0; border: none; background: transparent }
+#search,.filters button,#back { background: white; border: 1px solid var(--line); padding: 8px 12px; font-size: 14px }
+header label { margin-left: auto; cursor: pointer; display: flex; align-items: center; gap: 6px }
+button:hover { color: var(--blue) }
+:focus-visible { outline: 3px solid #e98a1d; outline-offset: 2px; z-index: 2 }
+h1 { font-size: clamp(26px,3vw,38px); letter-spacing: -1.5px; line-height: 1.2; overflow-wrap: anywhere }
+h2 { font-size: 18px; letter-spacing: -.4px }
+small,header span,.muted,summary,#hint { color: var(--muted); font-size: 13px }
+.row { justify-content: space-between }
+.intro { margin: 28px 0 20px; align-items: end }
+#total { font-size: 30px; font-weight: 650; letter-spacing: -1px }
+#meta { margin-top: 5px }
+.tools { justify-content: space-between; margin-bottom: 16px }
+.filters { gap: 6px }
+.filters button[aria-pressed=true] { color: var(--blue); border-color: #92a8f5; background: #edf2ff; font-weight: 600 }
+.dot { display: inline-block; width: 10px; height: 10px; background: var(--ink); border-radius: 3px; margin-right: 7px }
+#search { width: 250px; max-width: 100% }
+#exact { accent-color: var(--blue); width: 16px; height: 16px }
+.panel { border: 1px solid var(--line); border-radius: 12px; margin-bottom: 20px; overflow: hidden }
+.overview { display: grid; grid-template-columns: minmax(0,1fr) 300px }
+figure { margin: 0; padding: 18px; min-width: 0 }
+#map { position: relative; height: clamp(330px,31vw,410px); margin: 14px -2px 0 }
+.tile { position: absolute; border: 2px solid white; border-radius: 7px; background: var(--ink); color: white; text-align: left; padding: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: center }
+.tile:hover,.tile[aria-pressed=true] { box-shadow: inset 0 0 0 2px #142035, inset 0 0 0 4px white; color: white }
+.tile b,.tile span { padding: 0 8px; width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.tile b { font-size: 13px; font-weight: 600 }
+.tile span { font-size: 12px; opacity: .94 }
+.tile.large b { font-size: 18px }
+.tile.large span { font-size: 14px }
+#back { padding: 4px 8px; margin-right: 10px }
+aside { border-left: 1px solid var(--line); background: #fafbfe; padding: 20px; min-width: 0 }
+#detail { overflow-wrap: anywhere }
+#detail h2 { margin: 6px 0; font: 600 18px/1.4 ui-monospace, monospace }
+#detail strong { font-size: 25px; letter-spacing: -.7px }
+#parts { font-size: 13px; margin: 16px 0; max-height: 218px; overflow: auto }
+#parts .row { margin-top: 8px }
+.track { width: 100%; height: 5px; border-radius: 3px; overflow: hidden; background: #e6ebf4 }
+.track i { display: block; background: var(--ink); height: 100% }
+.caption { padding: 16px 20px }
+.scroll { overflow-x: auto; max-height: 620px }
+table { width: 100%; border-collapse: collapse; font-size: 14px; text-align: right; white-space: nowrap }
+th,td { padding: 10px 20px; border-bottom: 1px solid #e8ecf3 }
+th { position: sticky; top: 0; background: #f1f4f9; color: var(--muted); font-size: 13px; z-index: 1 }
+th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3) { text-align: left }
+td:first-child,th:first-child { width: 1%; color: var(--muted); padding-right: 0 }
+td:nth-child(2) button { color: #2340bb; font: 600 13px ui-monospace, monospace }
+td:nth-child(2) button:hover { text-decoration: underline }
+td:nth-child(3) { font-size: 13px }
+td .track { display: inline-block; width: 100px; margin-right: 14px; vertical-align: middle }
+td:last-child { width: 21% }
+td:last-child span { display: inline-block; width: 64px }
+tr:hover,tr.active { background: #f1f5ff }
+.increase { color: #b13220 }
+.decrease { color: #047456 }
+details { margin: 16px 0 36px; font-size: 14px; max-width: 82ch; color: var(--muted) }
+summary { cursor: pointer; font-weight: 600; margin-bottom: 6px }
+@media(max-width:900px) {
+  .overview { grid-template-columns: 1fr }
+  aside { border-left: 0; border-top: 1px solid var(--line) }
+  #parts { display: grid; grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); gap: 0 16px; max-height: 145px }
+}
+@media(max-width:600px) {
+  header span,td .track { display: none }
+  th,td { padding: 10px }
+  figure,aside,.caption { padding: 12px }
+  #search { width: 100% }
+  .intro { margin: 18px 0 }
+  .filters button { font-size: 13px; padding: 7px 9px }
+}
+</style>
+<nav><header>
+  <img width="30" height="30" src="data:image/svg+xml;base64,LOGO_DATA" alt="">
+  <strong>Altumflow</strong><span>Binary size</span>
+  <label><input type="checkbox" id="exact"> Exact bytes</label>
+</header></nav>
+<main>
+  <section class="intro row">
+    <div><h1 id="binary"></h1><p id="meta" class="muted"></p></div>
+    <div><div id="total"></div><p id="baseline" class="muted"></p></div>
+  </section>
+  <div class="tools">
+    <div class="filters" id="groups" role="group" aria-label="Filter by source"></div>
+    <input id="search" type="search" aria-label="Search by name" placeholder="Search by name">
+  </div>
+  <section class="panel overview">
+    <figure>
+      <div class="row"><h2><button id="back" hidden>← Back</button>Size map</h2><span id="count" class="muted" aria-live="polite"></span></div>
+      <div id="map" aria-label="File size by component"></div>
+    </figure>
+    <aside aria-live="polite">
+      <div id="detail"></div><div id="parts"></div>
+      <p id="hint">Select a block or a table entry to see its sections. Percentages use the entire file.</p>
+    </aside>
+  </section>
+  <section class="panel">
+    <div class="row caption"><h2>Components</h2><span id="results" class="muted"></span></div>
+    <div class="scroll" tabindex="0" role="region" aria-label="Component sizes">
+      <table aria-label="Component sizes"><thead><tr id="columns"><th>#</th></tr></thead><tbody id="rows"></tbody></table>
+    </div>
+  </section>
+  <details><summary>How are bytes attributed?</summary>
+    The linker map assigns file-backed code and data to their object files. Rust crates with the same name are combined.
+    Native archives appear separately. Assets are complete map entries matching project icons or themes byte for byte.
+    Inlining, merged constants and shared code can change attribution.
+    Linker entries include unmatched section bytes, headers, padding and metadata.
+    Zero-fill memory and external libraries are excluded. Compare equivalent builds to estimate changes.
+  </details>
+</main>
+<script>
+const report = /*REPORT*/;
+const $ = id => document.getElementById(id);
+const labels = {App: 'Application', Rust: 'Rust crates', Native: 'Native', Asset: 'Assets', Linker: 'Linker & other'};
+const colors = {App: '#13765f', Rust: '#2646d7', Native: '#ad4a18', Asset: '#98335e', Linker: '#53657f'};
+const compared = 'baseline' in report;
+const bytes = value => $('exact').checked ? value.toLocaleString('en-US')+' B'
+  : value >= 1048576 ? (value/1048576).toFixed(2)+' MiB'
+  : value >= 1024 ? (value/1024).toFixed(1)+' KiB' : value+' B';
+const percent = value => value && value/report.size < .0001 ? '<0.01%' : (value/report.size*100).toFixed(2)+'%';
+const sum = items => items.reduce((n,r) => n+r.size,0);
+function add(parent,tag,text,cls) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.textContent = text;
+  parent.append(node);
+  return node;
+}
+function delta(node,n) {
+  node.textContent = (n>0 ? '+' : n<0 ? '−' : '') + bytes(Math.abs(n));
+  node.className = n>0 ? 'increase' : n<0 ? 'decrease' : 'muted';
+}
+function bar(parent,ratio) {
+  add(add(parent,'div','','track'),'i','').style.width = (100*ratio)+'%';
+}
+$('binary').textContent = report.binary;
+function summary() {
+  $('meta').textContent = report.platform+' · '+report.arch+' · '+report.rows.filter(r=>r.size).length+' components';
+  $('total').textContent = bytes(report.size);
+  if (compared) {
+    delta($('baseline'),report.size-report.baseline);
+    $('baseline').append(' vs '+bytes(report.baseline));
+  } else $('baseline').textContent = 'File size on disk';
+}
+
+let filter = 'All', page = 0, sortKey = 'size', direction = -1;
+let visible, selected;
+const pageSize = 15;
+for (const key of ['All', ...Object.keys(labels)]) {
+  if (key !== 'All' && !report.rows.some(r=>r.group===key)) continue;
+  const btn = add($('groups'),'button','');
+  btn.dataset.key = key;
+  if (colors[key]) add(btn,'span','','dot').style.setProperty('--ink',colors[key]);
+  btn.append(labels[key] || key);
+  btn.onclick = () => { filter=key; update(); };
+}
+function inspect(row) {
+  selected = row;
+  const detail = $('detail'), parts = $('parts');
+  detail.replaceChildren();
+  parts.replaceChildren();
+  for (const node of $('map').querySelectorAll('[aria-pressed]'))
+    node.setAttribute('aria-pressed',node.item===row);
+  for (const tr of $('rows').children) tr.classList.toggle('active',tr.item===row);
+  if (!row) {
+    add(detail,'h2','No matches');
+    return;
+  }
+  const label = add(detail,'small','');
+  add(label,'span','','dot').style.setProperty('--ink',colors[row.group]);
+  label.append(labels[row.group]);
+  add(detail,'h2',row.name);
+  add(detail,'strong',bytes(row.size));
+  add(detail,'span','  ·  '+percent(row.size),'muted');
+  if (!$('exact').checked) add(detail,'p',row.size.toLocaleString('en-US')+' bytes','muted');
+  if (compared) delta(add(detail,'p',''),row.delta);
+  parts.style.setProperty('--ink',colors[row.group]);
+  for (const [name,size] of Object.entries(row.sections).sort((a,b)=>b[1]-a[1])) {
+    const part = add(parts,'div','');
+    const line = add(part,'div','','row');
+    add(line,'span',name);
+    add(line,'span',bytes(size));
+    bar(part,size/row.size);
+  }
+}
+
+// Split at the nearest half by weight along the longer side of each rectangle.
+function layout(items,x,y,w,h) {
+  if (items.length===1) {
+    const row = items[0];
+    const tile = add($('map'),'button','',w>155 && h>85 ? 'tile large' : 'tile');
+    const ink = colors[row.group] || '#35445f';
+    Object.assign(tile.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+    tile.style.setProperty('--ink',ink);
+    tile.title = row.name+' · '+bytes(row.size)+' · '+percent(row.size);
+    tile.setAttribute('aria-label',tile.title);
+    if (w>48 && h>29) add(tile,'b',row.name);
+    if (w>95 && h>52) add(tile,'span',w>175 ? bytes(row.size)+' · '+percent(row.size) : bytes(row.size));
+    if (row.group) {
+      tile.item = row;
+      tile.setAttribute('aria-pressed',row===selected);
+      tile.onclick = () => inspect(row);
+    } else tile.onclick = () => { page++; updateMap(); $('back').focus(); };
+    return;
+  }
+  const total=sum(items);
+  let split=1, part=items[0].size;
+  while (split<items.length-1 && part+items[split].size/2 < total/2) part+=items[split++].size;
+  const ratio=part/total, wide=w>h;
+  const dx=wide ? w*ratio : 0, dy=wide ? 0 : h*ratio;
+  layout(items.slice(0,split),x,y,wide?dx:w,wide?h:dy);
+  layout(items.slice(split),x+dx,y+dy,w-dx,h-dy);
+}
+function draw() {
+  const map=$('map');
+  map.replaceChildren();
+  const items=visible.filter(r=>r.size).slice(page*pageSize);
+  const tail=items.splice(pageSize);
+  if (tail.length) {
+    items.push({name:tail.length+' more ›',size:sum(tail)});
+    // Keep the largest component first even when the aggregate is bigger.
+    const first=items.shift();
+    items.sort((a,b)=>b.size-a.size);
+    items.unshift(first);
+  }
+  $('back').hidden = !page;
+  $('count').textContent = bytes(sum(items))+' · '+percent(sum(items))+' of file';
+  if (items.length) layout(items,0,0,map.clientWidth,map.clientHeight);
+  else add(map,'p',visible.length?'Removed entries have no current size.':'No matching components.','muted');
+}
+function updateMap() {
+  draw();
+  inspect(visible[page*pageSize]);
+}
+$('back').onclick = () => { page--; updateMap(); $('map').querySelector('button')?.focus(); };
+const cols = {name:'Name', group:'Source', size:'Size', ...(compared ? {delta:'Change'} : {}), share:'File share'};
+for (const [key,label] of Object.entries(cols)) {
+  const th=add($('columns'),'th','');
+  th.dataset.key=key;
+  add(th,'button',label).onclick=()=>{
+    direction = key===sortKey ? -direction : ['name','group'].includes(key) ? 1 : -1;
+    sortKey=key;
+    table();
+  };
+}
+function table() {
+  for (const th of $('columns').querySelectorAll('[data-key]')) {
+    const key=th.dataset.key, active=key===sortKey;
+    th.setAttribute('aria-sort',active ? (direction===1?'ascending':'descending') : 'none');
+    th.firstChild.textContent=cols[key]+(active ? (direction===1?' ↑':' ↓') : '');
+  }
+  const key=sortKey==='share' ? 'size' : sortKey;
+  const numeric=!['name','group'].includes(key);
+  const rows=visible.slice().sort((a,b)=>direction*(numeric ? a[key]-b[key] : a[key].localeCompare(b[key])));
+  $('rows').replaceChildren();
+  rows.forEach((r,i)=>{
+    const tr=add($('rows'),'tr','');
+    tr.item=r;
+    tr.style.setProperty('--ink',colors[r.group]);
+    tr.classList.toggle('active',selected===r);
+    add(tr,'td',i+1);
+    add(add(tr,'td',''),'button',r.name).onclick=()=>{
+      page=Math.floor(visible.indexOf(r)/pageSize);
+      draw();
+      inspect(r);
+      $('detail').scrollIntoView({block:'nearest'});
+    };
+    const source=add(tr,'td','');
+    add(source,'span','','dot');
+    source.append(labels[r.group]);
+    add(tr,'td',bytes(r.size)).title=r.size+' bytes';
+    if (compared) delta(add(tr,'td',''),r.delta);
+    const share=add(tr,'td','');
+    bar(share,r.size/report.size);
+    add(share,'span',percent(r.size));
+  });
+  $('results').textContent=rows.length+' of '+report.rows.length+' entries';
+}
+function update() {
+  const query=$('search').value.trim().toLowerCase();
+  visible=report.rows.filter(r=>(filter==='All'||r.group===filter) && r.name.toLowerCase().includes(query));
+  for (const btn of $('groups').children) btn.setAttribute('aria-pressed',btn.dataset.key===filter);
+  page=0;
+  updateMap();
+  table();
+  $('rows').closest('.scroll').scrollTop=0;
+}
+$('search').oninput=update;
+$('exact').onchange=()=>{ summary(); draw(); inspect(selected); table(); };
+summary();
+update();
+new ResizeObserver(draw).observe($('map'));
+</script>
+</html>
