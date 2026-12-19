@@ -314,4 +314,79 @@ mod tests {
             Some(TranslationError::Runtime(NOTHING_TO_TRANSLATE_ERROR))
         );
     }
+
+    unsafe extern "C" {
+        fn altumflow_macos_detect_source_candidates(
+            source_ptr: *const u8,
+            source_len: usize,
+            target_lang_ptr: *const u8,
+            target_lang_len: usize,
+            out_ptr: *mut *mut u8,
+            out_len: *mut usize,
+        ) -> i32;
+    }
+
+    fn detect_candidates(text: &str, target: Language) -> Vec<String> {
+        let target_code = language_code(target);
+        let mut out_ptr: *mut u8 = ptr::null_mut();
+        let mut out_len: usize = 0;
+        let status = unsafe {
+            altumflow_macos_detect_source_candidates(
+                text.as_ptr(),
+                text.len(),
+                target_code.as_ptr(),
+                target_code.len(),
+                &mut out_ptr,
+                &mut out_len,
+            )
+        };
+        assert_eq!(status, STATUS_OK, "unexpected status for {text:?}: {status}");
+        assert!(!out_ptr.is_null() && out_len > 0);
+        let output = unsafe {
+            let bytes = slice::from_raw_parts(out_ptr, out_len);
+            let text = String::from_utf8(bytes.to_vec()).expect("valid UTF-8");
+            altumflow_macos_translation_free(out_ptr, out_len);
+            text
+        };
+        output.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn short_english_words_include_english_candidate_for_chinese_target() {
+        for word in ["test", "auto", "menu", "hi", "cat", "dog", "plan"] {
+            let candidates = detect_candidates(word, Language::Chinese);
+            assert!(
+                candidates.iter().any(|c| c == "en"),
+                "expected 'en' in candidates for {word:?}, got {candidates:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn confident_non_english_sentences_do_not_fall_back_to_english() {
+        assert_eq!(
+            detect_candidates(
+                "Bonjour tout le monde, comment allez-vous ?",
+                Language::Chinese
+            ),
+            vec!["fr"]
+        );
+        assert_eq!(
+            detect_candidates("Guten Tag, wie geht es Ihnen?", Language::Chinese),
+            vec!["de"]
+        );
+    }
+
+    #[test]
+    fn same_language_text_returns_only_target_language_candidate() {
+        let zh = detect_candidates("你好世界", Language::Chinese);
+        assert_eq!(zh.len(), 1, "expected single candidate, got {zh:?}");
+        assert!(
+            zh[0].starts_with("zh"),
+            "expected Chinese candidate, got {zh:?}"
+        );
+
+        let en = detect_candidates("This is clearly an English sentence.", Language::English);
+        assert_eq!(en, vec!["en"]);
+    }
 }

@@ -15,6 +15,10 @@ private let availabilitySupported: Int32 = 1
 private let availabilityUnsupported: Int32 = 2
 private let availabilityUnavailableOs: Int32 = 3
 
+private let confidentLanguageThreshold: Double = 0.85
+private let minimumCandidateConfidence: Double = 0.05
+private let targetOverrideConfidence: Double = 0.15
+
 private func decodeUtf8(_ ptr: UnsafePointer<UInt8>?, _ len: Int) -> String? {
     guard let ptr, len > 0 else { return nil }
     let buffer = UnsafeBufferPointer(start: ptr, count: len)
@@ -29,31 +33,9 @@ private func baseLanguageCode(_ identifier: String) -> String {
     return lower
 }
 
-private func detectSourceLanguageIdentifier(for text: String, targetIdentifier: String) -> String? {
-    let targetBase = baseLanguageCode(targetIdentifier)
-    let recognizer = NLLanguageRecognizer()
-    recognizer.processString(text)
-
-    if let dominant = recognizer.dominantLanguage, dominant != .undetermined {
-        let code = dominant.rawValue
-        if baseLanguageCode(code) != targetBase {
-            return code
-        }
-    }
-
-    let hypotheses = recognizer.languageHypotheses(withMaximum: 4)
-        .sorted { $0.value > $1.value }
-    for (lang, confidence) in hypotheses where lang != .undetermined && confidence >= 0.15 {
-        if baseLanguageCode(lang.rawValue) != targetBase {
-            return lang.rawValue
-        }
-    }
-
-    if let dominant = recognizer.dominantLanguage, dominant != .undetermined {
-        return dominant.rawValue
-    }
-
-    // Fallback script heuristics for very short inputs where NLLanguageRecognizer returns undetermined.
+private func scriptFallbackLanguageIdentifier(for text: String, targetBase: String) -> String? {
+    // Fallback script heuristics for very short inputs where NLLanguageRecognizer returns undetermined
+    // or low-confidence guesses across Latin-script languages.
     var hasHangul = false
     var hasKana = false
     var hasHan = false
@@ -78,6 +60,60 @@ private func detectSourceLanguageIdentifier(for text: String, targetIdentifier: 
     if hasHan { return targetBase == "zh" ? "ja" : "zh-Hans" }
     if hasLatin { return targetBase == "en" ? "fr" : "en" }
     return nil
+}
+
+private func detectSourceLanguageCandidates(for text: String, targetIdentifier: String) -> [String] {
+    let targetBase = baseLanguageCode(targetIdentifier)
+    let recognizer = NLLanguageRecognizer()
+    recognizer.processString(text)
+
+    let hypotheses = recognizer.languageHypotheses(withMaximum: 10)
+    let sortedHypotheses = hypotheses
+        .filter { $0.key != .undetermined }
+        .sorted { $0.value > $1.value }
+
+    let dominant: NLLanguage? = {
+        guard let lang = recognizer.dominantLanguage, lang != .undetermined else { return nil }
+        return lang
+    }()
+    let dominantConfidence = dominant.flatMap { hypotheses[$0] } ?? sortedHypotheses.first?.value ?? 0.0
+
+    var candidates: [String] = []
+    var seen = Set<String>()
+    func appendCandidate(_ code: String) {
+        let key = code.lowercased()
+        if seen.insert(key).inserted {
+            candidates.append(code)
+        }
+    }
+
+    if let dominant, baseLanguageCode(dominant.rawValue) == targetBase {
+        for (lang, confidence) in sortedHypotheses where confidence >= targetOverrideConfidence {
+            if baseLanguageCode(lang.rawValue) != targetBase {
+                appendCandidate(lang.rawValue)
+            }
+        }
+        return candidates.isEmpty ? [dominant.rawValue] : candidates
+    }
+
+    if let dominant, dominantConfidence >= confidentLanguageThreshold {
+        return [dominant.rawValue]
+    }
+
+    if let dominant {
+        appendCandidate(dominant.rawValue)
+    }
+    for (lang, confidence) in sortedHypotheses where confidence >= minimumCandidateConfidence {
+        if baseLanguageCode(lang.rawValue) != targetBase {
+            appendCandidate(lang.rawValue)
+        }
+    }
+    if let fallback = scriptFallbackLanguageIdentifier(for: text, targetBase: targetBase),
+        baseLanguageCode(fallback) != targetBase
+    {
+        appendCandidate(fallback)
+    }
+    return candidates
 }
 
 private func writeOutputString(
@@ -153,6 +189,38 @@ public func altumflowMacosTranslationAvailability(
     return result
 }
 
+@_cdecl("altumflow_macos_detect_source_candidates")
+public func altumflowMacosDetectSourceCandidates(
+    _ sourcePtr: UnsafePointer<UInt8>?,
+    _ sourceLen: Int,
+    _ targetLangPtr: UnsafePointer<UInt8>?,
+    _ targetLangLen: Int,
+    _ outPtr: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?,
+    _ outLen: UnsafeMutablePointer<Int>?
+) -> Int32 {
+    outPtr?.pointee = nil
+    outLen?.pointee = 0
+
+    guard let sourceText = decodeUtf8(sourcePtr, sourceLen) else {
+        return statusNothingToTranslate
+    }
+    let trimmed = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty {
+        return statusNothingToTranslate
+    }
+    guard let targetId = decodeUtf8(targetLangPtr, targetLangLen) else {
+        return statusUnsupportedPair
+    }
+
+    let candidates = detectSourceLanguageCandidates(for: trimmed, targetIdentifier: targetId)
+    if candidates.isEmpty {
+        return statusUnableToIdentify
+    }
+
+    writeOutputString(candidates.joined(separator: "\n"), outPtr: outPtr, outLen: outLen)
+    return statusOk
+}
+
 @_cdecl("altumflow_macos_translate")
 public func altumflowMacosTranslate(
     _ sourcePtr: UnsafePointer<UInt8>?,
@@ -183,16 +251,19 @@ public func altumflowMacosTranslate(
         return statusUnsupportedPair
     }
 
-    let resolvedSourceId: String
+    let candidateSourceIds: [String]
     if let explicitSourceId = decodeUtf8(sourceLangPtr, sourceLangLen) {
-        resolvedSourceId = explicitSourceId
-    } else if let detected = detectSourceLanguageIdentifier(for: trimmed, targetIdentifier: targetId) {
-        resolvedSourceId = detected
+        candidateSourceIds = [explicitSourceId]
     } else {
-        return statusUnableToIdentify
+        let detected = detectSourceLanguageCandidates(for: trimmed, targetIdentifier: targetId)
+        if detected.isEmpty {
+            return statusUnableToIdentify
+        }
+        candidateSourceIds = detected
     }
 
-    if baseLanguageCode(resolvedSourceId) == baseLanguageCode(targetId) {
+    let targetBase = baseLanguageCode(targetId)
+    if candidateSourceIds.count == 1 && baseLanguageCode(candidateSourceIds[0]) == targetBase {
         writeOutputString(trimmed, outPtr: outPtr, outLen: outLen)
         return statusOk
     }
@@ -202,24 +273,34 @@ public func altumflowMacosTranslate(
     var translatedText: String?
 
     Task.detached {
-        let sourceLanguage = Locale.Language(identifier: resolvedSourceId)
         let targetLanguage = Locale.Language(identifier: targetId)
-
         let availability = LanguageAvailability()
-        let pairStatus = await availability.status(from: sourceLanguage, to: targetLanguage)
-        switch pairStatus {
-        case .unsupported:
-            status = statusUnsupportedPair
-            semaphore.signal()
-            return
-        case .supported:
-            status = statusNotInstalled
-            semaphore.signal()
-            return
-        case .installed:
-            break
-        @unknown default:
-            status = statusUnsupportedPair
+
+        var selectedSource: Locale.Language?
+        var sawSupported = false
+        for candidateId in candidateSourceIds {
+            if baseLanguageCode(candidateId) == targetBase {
+                continue
+            }
+            let candidateLanguage = Locale.Language(identifier: candidateId)
+            let pairStatus = await availability.status(from: candidateLanguage, to: targetLanguage)
+            switch pairStatus {
+            case .installed:
+                selectedSource = candidateLanguage
+            case .supported:
+                sawSupported = true
+            case .unsupported:
+                break
+            @unknown default:
+                break
+            }
+            if selectedSource != nil {
+                break
+            }
+        }
+
+        guard let sourceLanguage = selectedSource else {
+            status = sawSupported ? statusNotInstalled : statusUnsupportedPair
             semaphore.signal()
             return
         }
