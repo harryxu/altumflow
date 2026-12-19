@@ -124,7 +124,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           scripts/package-macos-app.sh
-          lipo -verify_arch arm64 target/macos/Altumflow.app/Contents/MacOS/altumflow
+          lipo target/macos/Altumflow.app/Contents/MacOS/altumflow -verify_arch arm64
           mkdir target/dmg
           mv target/macos/Altumflow.app target/dmg/
           ln -s /Applications target/dmg/Applications
