@@ -11,6 +11,21 @@ cargo build --release --locked
 ./target/release/altumflow translate
 ```
 
+### Install on macOS
+
+Download the Apple Silicon `.dmg` from the GitHub Releases page, open it, and drag `Altumflow.app` to `Applications`.
+
+Official macOS builds use an ad-hoc signature and have no Apple notarization. On the first launch, macOS may block the app and warn that Apple cannot verify `Altumflow.app` for malware. Click **Done** to close the warning without moving the app to Trash, then allow it in one of two ways:
+
+- Open **System Settings > Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside the notice for `Altumflow.app`.
+- Remove the quarantine attribute in Terminal, then open Altumflow from `Applications`:
+
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/Altumflow.app
+  ```
+
+After you install a newer release, macOS may block launch or ask for Accessibility permission again because ad-hoc signatures change with each build.
+
 ### Command-line usage
 
 | Command | What it does |
