@@ -125,13 +125,7 @@ jobs:
         run: |
           scripts/package-macos-app.sh
           lipo target/macos/Altumflow.app/Contents/MacOS/altumflow -verify_arch arm64
-          mkdir target/dmg
-          mv target/macos/Altumflow.app target/dmg/
-          ln -s /Applications target/dmg/Applications
-          cp assets/macos/README-dmg.txt "target/dmg/How to Open Altumflow.txt"
-          image="dist/Altumflow-$VERSION-aarch64.dmg"
-          hdiutil create -volname Altumflow -srcfolder target/dmg -format UDZO "$image"
-          hdiutil verify "$image"
+          scripts/package-macos-dmg.sh --app target/macos/Altumflow.app --out "dist/Altumflow-$VERSION-aarch64.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: app-package-${{ matrix.os }}

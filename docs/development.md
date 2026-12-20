@@ -13,7 +13,7 @@ Use `./target/release/altumflow` for CLI commands when the binary is outside you
 
 On Linux, Altumflow uses [GPUI Kit](https://gpui-kit.com/) with its Wayland backend. Building requires a Vulkan driver, Wayland, `libxkbcommon`, Fontconfig, and ALSA development headers. Run `scripts/package-linux-appimage.sh` to package an `.AppImage`.
 
-On macOS (Apple Silicon), building requires the Xcode Command Line Tools (`swiftc` and the macOS SDK). Run `scripts/package-macos-app.sh` to assemble an ad-hoc signed `target/macos/Altumflow.app` bundle.
+On macOS (Apple Silicon), building requires the Xcode Command Line Tools (`swiftc` and the macOS SDK). Run `scripts/package-macos-app.sh` to assemble an ad-hoc signed `target/macos/Altumflow.app` bundle, or `scripts/package-macos-dmg.sh` to build the styled `.dmg` installer.
 
 ## Tests and diagnostics
 

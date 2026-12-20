@@ -1,0 +1,54 @@
+<svg width="660" height="472" viewBox="0 0 660 472" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="330" y1="0" x2="330" y2="282" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFE"/>
+      <stop offset="100%" stop-color="#EEF3FB"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="330" cy="180" r="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2646D7" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#2646D7" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="cardShadow" x="80" y="96" width="196" height="188" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#1E293B" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Main upper stage -->
+  <rect width="660" height="282" fill="url(#bg)"/>
+  <rect width="660" height="282" fill="url(#glow)"/>
+
+  <!-- Header -->
+  <text x="330" y="46" text-anchor="middle" fill="#131B2E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="21" font-weight="700" letter-spacing="-0.3">Install Altumflow</text>
+  <text x="330" y="71" text-anchor="middle" fill="#52607A" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="400">Drag Altumflow into Applications to install</text>
+
+  <!-- Left card: Altumflow.app slot (icon center 178, 174) -->
+  <g filter="url(#cardShadow)">
+    <rect x="96" y="108" width="164" height="156" rx="22" fill="#FFFFFF"/>
+  </g>
+  <rect x="96.5" y="108.5" width="163" height="155" rx="21.5" stroke="#D8E1F2" stroke-width="1"/>
+
+  <!-- Center drag arrow (between x=260 and x=400, centered at 330, 186) -->
+  <rect x="292" y="164" width="76" height="44" rx="22" fill="#E4ECFE" stroke="#C5D5FA" stroke-width="1"/>
+  <path d="M312 186H347M336 175L347 186L336 197" stroke="#2646D7" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Right drop target: Applications slot (icon center 482, 174) -->
+  <rect x="400" y="108" width="164" height="156" rx="22" fill="#EBF1FD" fill-opacity="0.72" stroke="#2646D7" stroke-opacity="0.38" stroke-width="1.75" stroke-dasharray="6 5"/>
+
+  <!-- Lower helper strip -->
+  <rect y="282" width="660" height="190" fill="#E9EFF9"/>
+  <line x1="0" y1="282.5" x2="660" y2="282.5" stroke="#D4DEF0" stroke-width="1"/>
+
+  <!-- Bottom-left slot: How to Open Altumflow.txt (aligned at x=96, icon center 178, 354) -->
+  <rect x="96" y="300" width="164" height="152" rx="18" fill="#F7F9FD" stroke="#D4DEF0" stroke-width="1"/>
+
+  <!-- Bottom-right Gatekeeper hint -->
+  <circle cx="305" cy="336" r="9" fill="#2646D7"/>
+  <circle cx="305" cy="331.5" r="1.35" fill="#F4FCFF"/>
+  <path d="M305 335.5V341" stroke="#F4FCFF" stroke-width="2" stroke-linecap="round"/>
+
+  <text x="322" y="340.5" fill="#131B2E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600">Blocked on first launch?</text>
+  <text x="296" y="365" fill="#475569" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" font-weight="400">Official builds have no Apple notarization.</text>
+  <text x="296" y="383" fill="#475569" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" font-weight="400">Click Done, then open System Settings &gt; Privacy &amp; Security</text>
+  <text x="296" y="401" fill="#475569" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" font-weight="400">and click Open Anyway.</text>
+  <text x="296" y="425" fill="#64748B" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400">Open the file on the left for full setup and Terminal steps.</text>
+</svg>
