@@ -1,6 +1,6 @@
 [piper]
-revision = "v1.9.2"
-sha256 = "c79ebd6e00cbe68bb7e9df5154bc800b18445751ddc5af1719094aea064eb15c"
+revision = "v1.9.3"
+sha256 = "9a9f2644c1d6428b35d5174f8c7411af0b620f9f96150ed80e7a21f08156742a"
 
 [espeak]
 revision = "1.52.0"
